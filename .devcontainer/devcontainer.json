@@ -1,0 +1,42 @@
+// For format details, see https://containers.dev/implementors/json_reference/.
+// This container builds on the official Docker Hub python image; see ../.devcontainer/Dockerfile.
+{
+	"name": "Python Environment",
+	"build": {
+		"dockerfile": "Dockerfile",
+		"context": ".."
+	},
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"editorconfig.editorconfig",
+				"github.vscode-pull-request-github",
+				"ms-python.python",
+				"ms-python.vscode-pylance",
+				"ms-python.pylint",
+				"ms-python.isort",
+				"ms-python.flake8",
+				"ms-python.black-formatter",
+				"ryanluker.vscode-coverage-gutters",
+				"bungcip.better-toml",
+				"GitHub.copilot"
+			],
+			"settings": {
+				"python.defaultInterpreterPath": "/usr/local/bin/python",
+				"black-formatter.path": [
+					"/usr/local/bin/black"
+				],
+				"pylint.path": [
+					"/usr/local/bin/pylint"
+				],
+				"flake8.path": [
+					"/usr/local/bin/flake8"
+				],
+				"isort.path": [
+					"/usr/local/bin/isort"
+				]
+			}
+		}
+	},
+	"onCreateCommand": "pre-commit install-hooks"
+}
