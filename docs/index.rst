@@ -1,16 +1,22 @@
-.. python_package documentation master file, created by
-   sphinx-quickstart on Thu May  5 14:06:45 2022.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
+md_operator
+===========
 
-Welcome to python_package's documentation!
-==========================================
+A neural operator that emulates molecular dynamics: it learns the family of
+Markov propagators :math:`G_\tau : p(x_t) \to p(x_{t+\tau})` of an all-atom
+system, as a conditional flow-matching model of the transition density, on top
+of ESMFold2's pretrained all-atom diffusion denoiser.
 
 .. toctree::
    :maxdepth: 2
    :caption: Contents:
 
+   training_scheme
+   scope_and_limits
    modules
+   developer
+   devcontainer
+   vscode
+   workflows
 
 
 Indices and tables

@@ -1,99 +1,405 @@
-# Python Project Template
+# md_operator
 
-This project is a template for creating Python projects that follows the Python Standards declared in PEP 621. It uses a pyproject.toml file to configure the project and Flit to simplify the build process and publish to PyPI. Flit simplifies the build and packaging process for Python projects by eliminating the need for separate setup.py and setup.cfg files. With Flit, you can manage all relevant configurations within the pyproject.toml file, streamlining development and promoting maintainability by centralizing project metadata, dependencies, and build specifications in one place.
+A **neural operator that emulates molecular dynamics**, built on ESMFold2's
+all-atom diffusion denoiser.
 
-## Project Organization
+The object it learns is not a trajectory and not a force field, but the *family
+of Markov propagators* of an MD system:
 
-- `.github/workflows`: Contains GitHub Actions used for linting, testing, and publishing to PyPI.
-- `.devcontainer/Dockerfile`: Contains Dockerfile to build a development container for VSCode with all the necessary extensions for Python development installed.
-- `.devcontainer/devcontainer.json`: Contains the configuration for the development container for VSCode, including the Docker image to use, any additional VSCode extensions to install, and whether or not to mount the project directory into the container.
-- `.vscode/settings.json`: Contains VSCode settings specific to the project, such as the Python interpreter to use and the maximum line length for auto-formatting.
-- `src`: Place new source code here.
-- `tests`: Contains Python-based test cases to validate source code.
-- `pyproject.toml`: Contains metadata about the project and configurations for additional tools used to format, lint, type-check, and analyze Python code.
+```
+G_tau : p(x_t) -> p(x_{t+tau})
+```
 
-### `pyproject.toml`
+represented by its transition kernel `p(x_{t+tau} | x_{t-(K-1)tau..t}, tau, T)`
+and trained as a conditional flow-matching model. One network covers every lag,
+because the lag `tau` is an input rather than a training constant; one set of
+weights covers any atom count, because every layer is either pointwise over
+atoms or a learned kernel integral over them.
 
-The pyproject.toml file is a centralized configuration file for modern Python projects. It streamlines the development process by managing project metadata, dependencies, and development tool configurations in a single, structured file. This approach ensures consistency and maintainability, simplifying project setup and enabling developers to focus on writing quality code. Key components include project metadata, required and optional dependencies, development tool configurations (e.g., linters, formatters, and test runners), and build system specifications.
+The backbone is reimplemented name-for-name from ESMFold2's diffusion module, so
+a pretrained checkpoint loads into it unchanged — all **345 tensors /
+131,501,446 parameters** — and the dynamics heads are learned as a
+zero-initialized departure from it. The slowest thing to learn in all-atom
+generative modelling is stereochemistry, and those weights already have it.
 
-In this particular pyproject.toml file, the [build-system] section specifies that the Flit package should be used to build the project. The [project] section provides metadata about the project, such as the name, description, authors, and classifiers. The [project.optional-dependencies] section lists optional dependencies, like pyspark, while the [project.urls] section supplies URLs for project documentation, source code, and issue tracking.
+---
 
-The file also contains various configuration sections for different tools, including bandit, black, coverage, flake8, pyright, pytest, tox, and pylint. These sections specify settings for each tool, such as the maximum line length for flake8 and the minimum code coverage percentage for coverage.
+## Why a distribution and not a regression
 
-#### Tool Sections
+MD at any finite lag is stochastic: thermostatted, chaotic, and observed through
+a projection onto positions. The conditional mean `E[x_{t+tau} | x_t]` is not a
+physical configuration — it is a blurred average over every basin reachable in
+`tau` — so an emulator trained with an L2 objective converges to that blur and
+then rolls out into it. Every step here is therefore **sampled** from a learned
+transition density, via a probability-flow ODE over the step target.
 
-##### black
+## What makes it an *operator*
 
-Black is a Python code formatter that automatically reformats Python code to conform to the PEP 8 style guide. It is used to maintain a consistent code style throughout the project.
+Three properties, all testable and two of them tested:
 
-The pyproject.toml file specifies the maximum line length and whether or not to use a "fast" mode for formatting. Black also allows for a pyproject.toml configuration file to be included in the project directory to customize its behavior.
+| property | what it means here | where |
+| --- | --- | --- |
+| discretization invariance | no fixed grid; attention is a kernel integral over the atom set, so the same weights act on any atom count | `tests/test_model.py::test_padding_atoms_does_not_change_the_real_atoms` |
+| a continuous parameter family | `tau` is an input, so one model is the whole semigroup and can be queried at unseen lags | `tests/test_learned_dynamics.py` |
+| composition | `G_{a+b}` should equal `G_b . G_a`; the loss can penalize the gap | `md_operator.training.loss.SemigroupPenalty` |
 
-##### coverage
+## Install
 
-Coverage is a tool for measuring code coverage during testing. It generates a report of which lines of code were executed during testing and which were not.
+```bash
+pip install -e .              # torch >= 2.4, numpy
+pip install -e '.[traj,cli]'  # + mdtraj (PDB/XTC/DCD) and the YAML CLI
+pip install -e '.[all]'       # + the lint and test toolchain
+```
 
-The pyproject.toml file specifies that branch coverage should be measured and sets the threshold below which the tests fail (`fail_under`, currently 0 so that coverage is reported but not enforced). Coverage can be integrated with a variety of test frameworks, including pytest.
+With uv:
 
-##### pytest
+```bash
+uv venv --python 3.12 .venv
+uv pip install -e '.[all]'
+# then re-pin torch to a CUDA build your driver can actually run:
+uv pip install --reinstall-package torch \
+    --index-url https://download.pytorch.org/whl/cu126 torch
+```
 
-Pytest is a versatile testing framework for Python projects that simplifies test case creation and execution. It supports both pytest-style and unittest-style tests, offering flexibility in testing approaches. Key features include fixture support for clean test environments, parameterized tests to reduce code duplication, and extensibility through plugins for customization. Adopt pytest to streamline testing and tailor the framework to your project's specific needs.
+**The CUDA build is not optional on most machines.** PyPI's default torch wheel
+now targets CUDA 13 and will not initialize on an older driver — it falls back
+to CPU with only a warning, so a training run looks healthy and is orders of
+magnitude too slow. Check what the driver supports in the `nvidia-smi` header
+and pick the matching index: `cu126` works on any 12.x driver, `cu128` on 12.8+,
+`cu130` needs 13.x, `cpu` for no GPU.
 
-The pyproject.toml file plays an essential role in configuring pytest for your project. It includes various test markers, such as integration, notebooks, gpu, spark, slow, and unit, which are used during testing. It also specifies options for generating test coverage reports, setting the Python path, and outputting test results in the xunit2 format. You can easily modify the pyproject.toml file to customize pytest for your project's specific needs.
+Two traps in that second command, both of which silently give you the wrong
+wheel rather than an error:
 
-##### pylint
-Pylint is a versatile Python linter and static analysis tool that identifies errors and style issues in your code. It generates an in-depth report, presenting errors, warnings, and conventions found in the codebase. Pylint configurations are centralized in the pyproject.toml file, covering extension management, warning suppression, output formatting, and code style settings such as maximum function arguments and class attributes. The unique scoring system provided by Pylint helps developers assess and maintain code quality, ensuring a focus on readability and maintainability throughout the project's development.
+- **Do not add `--extra-index-url https://pypi.org/simple`.** uv searches extra
+  indexes *before* the primary one, so PyPI's CUDA 13 wheel wins and the pin
+  does nothing. The command above needs no extra index: torch's remaining
+  dependencies are already installed by that point.
+- **`--reinstall-package torch` is required.** Without it uv sees the
+  requirement `torch` already satisfied by whatever is installed and does
+  nothing at all, reporting only "Audited 1 package".
 
-##### pyright
-Pyright is a static type checker for Python that uses type annotations to analyze your code and catch type-related errors. It is capable of analyzing Python code that uses type annotations as well as code that uses docstrings to specify types.
+Confirm it took:
 
-The pyproject.toml file contains configurations for Pyright, such as the directories to include or exclude from analysis, the target Python version and platform, and various settings for reporting missing imports and type stubs. By using Pyright, you can catch errors related to type mismatches before they even occur, which can save you time and improve the quality of your code.
+```bash
+.venv/bin/python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+# 2.14.0+cu126 True
+```
 
-##### flake8
-Flake8 is a code linter for Python that checks your code for style and syntax issues. It checks your code for PEP 8 style guide violations, syntax errors, and more.
+`pyproject.toml` records the same pin under `[tool.uv]`, which covers
+`uv sync` / `uv lock`; `uv pip install` does not read it.
 
-The pyproject.toml file contains configurations for Flake8, such as the maximum line length, which errors to ignore, and which style guide to follow. By using Flake8, you can ensure that your code follows the recommended style guide and catch syntax errors before they cause problems.
+## Quickstart
 
-##### tox
-In our repository, we use Tox to automate testing and building our Python package across various environments and versions. Configured through the pyproject.toml file, Tox is set up with four testing environments: py, integration, spark, and all. Each environment targets specific test categories or runs all tests together, ensuring compatibility and functionality in different scenarios.
+```bash
+python examples/quickstart.py      # builds, trains and rolls out, on CPU
+```
 
-The [tool.tox] section in the pyproject.toml file contains the Tox configuration details, including the legacy_tox_ini attribute. Our setup outlines the dependencies needed for each environment, as well as the test runner (e.g., pytest) and any associated commands. This ensures consistent test execution across all environments.
+```python
+from md_operator import MDOperatorConfig, MDPropagator
+from md_operator.data import TrajectorySource, WindowDataset, from_pdb, load_coordinates
+from md_operator.model import FlowOperator, load_pretrained_denoiser
+from md_operator.rollout import rollout, seed_history
+from md_operator.training import TrainConfig, Trainer
 
-Tox helps us efficiently automate testing and building processes, maintaining the reliability and functionality of our Python package across a wide range of environments. By identifying potential compatibility issues early in the development process, we improve the quality and usability of our package. Our Tox configuration streamlines the development workflow, promoting code quality and consistency throughout the project.
+system, _ = from_pdb("protein.pdb")                      # topology + starting structure
+coords = load_coordinates("traj.xtc", topology="protein.pdb")   # [T, A, 3] in Angstrom
+source = TrajectorySource(coords, system, frame_interval_ps=10.0, temperature_k=320.0)
 
-### Development
-#### Codespaces
-In our project, we use GitHub Codespaces to simplify development and enhance collaboration. Codespaces provides a consistent, cloud-based workspace accessible from any device with a web browser, eliminating the need for local software installations. Our configuration automatically sets up required dependencies and development tools, while customizable workspaces and seamless GitHub integration streamline the development process and improve teamwork.
+config = MDOperatorConfig(target="displacement", sigma_data=1.0, history_len=2)
+model = MDPropagator(config)
+load_pretrained_denoiser(model, "esmfold2_denoiser.pt")  # optional but recommended
 
-When you create a Codespace from a template repository, you initially work within the browser version of Visual Studio Code. Or, connect your local VS Code to a remote Codespace and enjoy seamless development without the hassle of local software installations. GitHub now supports this fantastic feature, making it a breeze to work on projects from any device.
+dataset = WindowDataset([source], history_len=2, lag_frames_min=1, lag_frames_max=100)
+Trainer(model, dataset, TrainConfig(steps=200_000, out_dir="runs/exp1")).train()
 
-To get started, simply set the desktop version of Visual Studio Code as your default editor in GitHub account settings. Then, connect to your remote Codespace from within VS Code, and watch as your development process is revolutionized! With Codespaces, you'll benefit from the consistency and flexibility of a cloud-based workspace while retaining the comfort of your local editor. Say hello to the future of development!
+flow = FlowOperator(model)
+replicas = system.expand(16)
+traj = rollout(flow, replicas, seed_history(replicas.reference_xyz, 2),
+               n_steps=500, lag_ps=100.0, steps=32)
+print(traj.frames.shape)          # [16, 500, n_atoms, 3]
+print(traj.bond_drift[:, -1])     # divergence is reported, not left to be inferred
+```
 
-GitHub Codespaces also supports Settings Sync, a feature that synchronizes extensions, settings, and preferences across multiple devices and instances of Visual Studio Code. Whether Settings Sync is enabled by default in a Codespace depends on your pre-existing settings and whether you access the Codespace via the browser or the desktop application. With Settings Sync, you can ensure a consistent development experience across devices, making it even more convenient to work on your projects within GitHub Codespaces.
+CLI:
 
-#### Devcontainer
-Dev Containers in Visual Studio Code allows you to use a Docker container as a complete development environment, opening any folder or repository inside a container and taking advantage of all of VS Code's features. A devcontainer.json file in your project describes how VS Code should access or create a development container with a well-defined tool and runtime stack. You can use an image as a starting point for your devcontainer.json. An image is like a mini-disk drive with various tools and an operating system pre-installed. You can pull images from a container registry, which is a collection of repositories that store images.
+```bash
+md-operator train examples/train_mdcath.yaml
+md-operator rollout runs/exp1/final.pt --topology protein.pdb \
+    --steps 1000 --lag-ps 100 --replicas 8 --out traj.npy
+md-operator info runs/exp1/final.pt
+```
 
-Creating a dev container in VS Code involves creating a devcontainer.json file that specifies how VS Code should start the container and what actions to take after it connects. You can customize the dev container by using a Dockerfile to install new software or make other changes that persist across sessions. Additional dev container configuration is also possible, including installing additional tools, automatically installing extensions, forwarding or publishing additional ports, setting runtime arguments, reusing or extending your existing Docker Compose setup, and adding more advanced container configuration.
+## How it works
 
-After any changes are made, you must build your dev container to ensure changes take effect. Once your dev container is functional, you can connect to and start developing within it. If the predefined container configuration does not meet your needs, you can also attach to an already running container instead. If you want to install additional software in your dev container, you can use the integrated terminal in VS Code and execute any command against the OS inside the container.
+```
+lab coordinates
+      |
+      |  canonical frame: Kabsch onto the reference structure       [frames.py]
+      v
+ state = [x_t, x_t - x_{t-tau}, ...]        target y = x_{t+tau} - x_t
+      |                                            |
+      |                                    + noise at level sigma
+      v                                            v
+ +--------------------------------------------------------------+
+ |  atom encoder    389 atom features + coords + state -> c_atom |   [propagator.py]
+ |  token transformer   pair-biased attention = kernel integral  |
+ |  atom decoder    tokens -> per-atom coordinate update         |
+ +--------------------------------------------------------------+
+      ^                                            |
+      |  conditioning s, z: sequence, sigma, tau, T |            [conditioning.py]
+      |                                            v
+      |                          EDM preconditioning -> y0_hat
+      |                                            |
+      |                     probability-flow ODE over sigma      [flow.py]
+      v                                            v
+ inverse canonical frame  <-------------------  sampled y
+      |
+      v
+ next lab-frame structure
+```
 
-When editing the contents of the .devcontainer folder, you'll need to rebuild for changes to take effect. You can use the Dev Containers: Rebuild Container command for your container to update. However, if you rebuild the container, you will have to reinstall anything you've installed manually. To avoid this problem, you can use the postCreateCommand property in devcontainer.json. There is also a postStartCommand that executes every time the container starts.
+## Design notes
 
-You can also use a Dockerfile to automate dev container creation. In your Dockerfile, use FROM to designate the image, and the RUN instruction to install any software. You can use && to string together multiple commands. If you don't want to create a devcontainer.json by hand, you can select the Dev Containers: Add Dev Container Configuration Files... command from the Command Palette (F1) to add the needed files to your project as a starting point, which you can further customize for your needs.
+The training scheme and loss function are written up in full in
+[`docs/training_scheme.md`](docs/training_scheme.md) -- window construction, the
+flow/EDM equivalence, every term in the objective, and the one place the scheme
+is currently known to be wrong.
+[`docs/scope_and_limits.md`](docs/scope_and_limits.md) answers the prior
+question of what this approach can and cannot capture in principle, and which
+of its gaps are engineering rather than structural.
 
-#### Setup
-This project includes three files in the .devcontainer and .vscode directories that enable you to use GitHub Codespaces or Docker and VSCode locally to set up an environment that includes all the necessary extensions and tools for Python development.
+**SE(3) equivariance by canonicalization, not by architecture.** The backbone is
+an ordinary coordinate transformer. Rather than rebuild it as an equivariant
+network, the propagator sandwiches it between a Kabsch superposition onto the
+reference structure and its inverse. Because that transform is itself
+equivariant, the composite is *exactly* equivariant no matter what the network
+does — verified to float32 precision in `tests/test_equivariance.py`, including
+through a multi-step rollout. Random-rotation augmentation, the usual choice in
+AF3-style models, only buys approximate equivariance and costs training signal.
 
-The Dockerfile specifies the base image and dependencies needed for the development container. It builds on the official `python:3.12` image and installs flit, a tool used to build and publish Python packages. It sets an environment variable to indicate that flit should be installed globally. It then copies the pyproject.toml file into the container and creates an empty README.md file. It creates a directory src/python_package and installs only the development dependencies using flit. Finally, it removes unnecessary files, including the pyproject.toml, README.md, and src directory.
+**The history is spaced by the lag.** A window is
+`x(t-(K-1)tau), ..., x(t) -> x(t+tau)`, not a fixed stride. During rollout the
+only frames available are the model's own, which are `tau` apart; a fixed-stride
+history would feed the velocity channel at the wrong time scale from the first
+generated step onward. Two frames are enough to recover most of the momentum
+information that positions alone do not carry.
 
-The devcontainer.json file is a configuration file that defines the development container's settings, including the Docker image to use, any additional VSCode extensions to install, and whether or not to mount the project directory into the container. It uses the official Docker Hub `python` image as its base, and also includes customizations for VSCode, such as recommended extensions for Python development and specific settings for those extensions. In addition to the above, the devcontainer.json file also contains a handy command that can automatically install pre-commit hooks. These hooks can help ensure the quality of the code before it's committed to the repository, improving the overall codebase and making collaboration easier.
+**The target is a displacement.** `x(t+tau) - x(t)` in the canonical frame, so
+the short-lag limit is a near-zero target and the generative problem sits at the
+scale of the motion rather than the scale of the molecule. `target="absolute"`
+is available for lags long enough that the target has decorrelated anyway.
 
-The settings.json file is where we can customize various project-specific settings within VSCode. These settings can include auto-formatting options, auto-trimming of trailing whitespace, Git auto-fetching, and much more. By modifying this file, you can tailor the VSCode environment to your specific preferences and workflow. It also contains specific settings for Python, such as the default interpreter to use, the default formatter, and whether to enable unittest or pytest. Additionally, it includes arguments for various tools such as Pylint, Black, Flake8, and Isort, which are specified in the pyproject.toml file.
+**Warm start, zero-initialized.** `state_linear` and the lag/temperature/flow-time
+embeddings are the only tensors a pretrained ESMFold2 checkpoint cannot supply,
+and they are all zero-initialized, so a warm-started model *starts* by
+reproducing the pretrained denoiser exactly and learns dynamics as a departure
+from it. They also get a 10x learning-rate multiplier, since the backbone is
+near a good solution while they start at zero.
 
-## Getting Started
+**The noise band follows the target.** `sigma_data` is ~1 Å for a displacement,
+not the 16 Å of a whole structure, and `sample_flow_time` shifts the log-normal
+band by `ln sigma_data` accordingly. Dropping that shift trains at `1/sigma_data`
+of the intended noise level — a silent factor-of-16 bug in absolute mode.
 
-To get started with this template, simply 'Use This Template' to create a new repository and start building your project within the `src` directory. Try to open the project in GitHub Codespace, and to run the unit tests using the VS Code Test extension.
+**No per-step realignment in the sampler.** ESMFold2's sampler re-superposes the
+state on the running prediction at every ODE step because structure prediction
+generates a molecule with an arbitrary global pose. Here the pose is pinned by
+the conditioning frame, so realigning would inject exactly the noise the
+canonicalization removes.
 
-## Contributing
+## Relationship to the neighbouring packages
 
-This project welcomes contributions and suggestions. Please open an issue to discuss a change before sending a large pull request, and note that participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). See [SUPPORT.md](SUPPORT.md) for how to get help and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+`mol_ensemble_gen` finetunes the same denoiser to reproduce *equilibrium
+ensembles*, temperature-conditioned. This package is the *time* axis of the same
+programme: it learns how the system moves between configurations rather than how
+the configurations are distributed. The two share the backbone, and
+`SystemConditioning.from_esmfold2_cache()` reads the conditioning that
+`mol-ensemble-gen featurize-cache` already writes, so a cached domain needs no
+refeaturization. When no cache exists, `learned_topology_conditioning` builds
+weaker token conditioning from residue identity in-package.
+
+## Tests
+
+```bash
+pytest -m unit        # fast, offline, CPU (~11 s, 99 tests)
+pytest                # + the slow behavioural and full-size weight-compat tests (~70 s)
+```
+
+The suite checks contracts rather than model quality: exact SE(3) equivariance,
+the pretrained-weight load, window geometry, the encode/decode round trip,
+padding invariance, sampler reproducibility. The one exception is
+`test_learned_dynamics.py`, which trains a small model on an Ornstein-Uhlenbeck
+process — whose transition density is known in closed form — and checks that the
+*sampled* step grows with lag the way the exact propagator does.
+
+The weight-compatibility tests need a sibling `mol_ensemble_gen` checkout and
+skip cleanly without one.
+
+## A worked run: BBA (DESRES 1FME)
+
+`examples/train_bba_1fme.yaml` trains on 222.9 us of reversible BBA folding
+(1.114M frames at 200 ps, 251 heavy atoms), holding out the last 10% as a
+contiguous block of time. 20000 steps at batch 32 takes **38 minutes on one
+H100**. Prepare the data with `examples/prepare_folding_traj.py`, score with
+`examples/eval_bba.py`.
+
+Why this dataset: it removes two of the three structural limits in
+[`docs/scope_and_limits.md`](docs/scope_and_limits.md) -- one system, so no
+demand for cross-fold transferability, and enough sampling that the displacement
+curve actually saturates (2.80 A at 0.2 ns -> 7.58 A at 25 ns -> 9.53 A at
+2 us), where mdCATH was still climbing at its longest lag.
+
+Scored on the held-out 22.3 us, at lags from 0.2 to 125 ns:
+
+| metric | model | MD | note |
+| --- | --- | --- | --- |
+| lag response, 0.2 -> 125 ns | x1.77 | x2.75 | 44% of the required response |
+| bond RMS | 0.133 A | 0.046 A | isotropic control: 8.21 A |
+| per-atom mobility, pearson | 0.805 | 1.0 | spread 0.31 against MD's 0.37 |
+| rollout bond RMS, 50 x 5 ns | 0.129 -> 0.135 A | 0.046 A | flat across the rollout |
+| rollout RMSD, 50 x 5 ns | 4.45 -> 8.15 A | 7.44 A | |
+| coverage inside MD's p1-p99 band | 94% | 100% | CA-RMSD to native |
+
+The rollout is **stable** in the sense that matters for an autoregressive
+emulator: bond geometry does not degrade across 50 steps, and the trajectory
+lands within a few Angstrom of where MD lands over the same 250 ns.
+
+But **the structures are not physically valid**, and bond RMS is too narrow a
+metric to have shown it. Scored against an independent criterion the model
+never saw -- an amber14/OBC2 single-point energy with hydrogens rebuilt
+identically for both sets -- model frames sit at a median **+97,800 kJ/mol**
+against MD's **-5,600**. Decomposed by force term (medians, kJ/mol):
+
+| | nonbonded | bonds | angles | torsions |
+| --- | --- | --- | --- | --- |
+| MD | -4265 | 443 | 484 | 1336 |
+| model | 88967 | 6585 | 3252 | 1944 |
+| gap | **+93232** | +6143 | +2768 | +608 |
+
+**93% of the gap is steric clashes.** The closest non-bonded heavy-atom pair is
+1.40 A in a typical model frame against 2.63 A in MD -- shorter than a covalent
+bond, i.e. atoms sitting inside one another. Bond RMS cannot see this, because
+bonded *neighbours* are fine; it is the non-bonded pairs that collide. Use
+`steric_clashes` alongside `bonded_geometry`, never `bonded_geometry` alone.
+
+A `clash_weight` term aimed at this **did not work**, for a reason worth
+knowing: it acts on the `x0` prediction, which is a posterior *mean* and so is
+smooth, while the clashes live in the *sample*. Measured on a trained model, the
+penalty reads 0.0096 on the `x0` prediction at the training median noise level
+and 0.0332 on the ODE sample. Training drove it down 11x and changed nothing
+that matters. See `docs/training_scheme.md` section 8.
+
+### The same term as sampling-time guidance does work
+
+Applying that identical penalty as a gradient correction *during the ODE*
+([`md_operator.guidance`](src/md_operator/guidance.py)) fixes what training
+could not, without retraining anything:
+
+| | no guidance | **+ guidance** | MD |
+| --- | --- | --- | --- |
+| closest non-bonded pair | 1.26 A | **2.26 A** | 2.63 A |
+| amber14 energy, median | +97,813 | **+6,008** | -5,610 |
+| frames outside a possible energy range | 21/40 | **0/40** | 0/40 |
+| nonbonded term | +88,966 | **-1,950** | -4,288 |
+
+A 16x energy reduction, and no frame is physically impossible any more. It is
+also **free**: every dynamics metric is unchanged within noise -- lag response
+x1.774 to x1.777, mobility r 0.805 to 0.805, rollout RMSD 8.15 to 8.27 A,
+coverage 93.6% to 93.3%.
+
+Turn it on with `--guidance-strength 0.05` in `examples/eval_bba.py`, or pass
+`guidance_spec=` to `propagate`/`rollout`.
+
+What remains is no longer sterics. Decomposed after guidance, the gap to MD is
+bonds +6,123 and angles +2,696 against nonbonded +2,338 -- so the next step is
+to guide on a real force field (OpenMM gives the gradient directly as forces),
+which covers every term at once with the right relative weights, rather than
+hand-building bond and angle terms.
+
+This is guidance, not a Metropolis correction: it biases sampling toward low
+energy with no claim to target Boltzmann exactly. That remains out of reach for
+a flow-matching model, which has no tractable proposal density.
+
+Two things are still wrong, and they are different in kind.
+
+**The lag response is 44% of what it should be**, and it saturates early: the
+model tracks MD up to 25 ns (6.93 A against 6.90 A) then stops, reaching 6.79 A
+at 125 ns where MD reaches 8.86 A. It has learned that longer means further, but
+not how much further at the long end.
+
+**The sampled ensemble is not measurably off**, once the comparison is done
+with error bars. A rollout begun from an MD frame is not in the model's
+stationary distribution -- it collapses from 5.5 A to 3.8 A over ~10 steps, then
+relaxes back outward over hundreds -- so a burn-in is mandatory. Discarding 150
+steps and comparing each of 16 replicas against MD's own variation over
+matched 1.75 us blocks:
+
+| | folded fraction (CA-RMSD < 2.5 A) | range across samples |
+| --- | --- | --- |
+| model | 10.0% +- 2.4% (16 replicas) | 0.0-25.4% |
+| MD | 3.9% +- 2.5% (12 blocks) | 0.0-26.9% |
+
+A difference of +6.1% +- 3.5%, which is **1.8 sigma** -- not significant. BBA's
+folded population is simply very poorly determined on this timescale; MD itself
+ranges from 0% to 27% between blocks. Earlier claims here of "five-fold" and
+then "three-fold" over-folding were an artifact of averaging across the startup
+transient and of quoting a ratio with no error bar.
+
+The mean CA-RMSD does differ (5.95 A against 7.08 A) and is a better-determined
+statistic than a tail fraction, but it is not error-barred here and the chain
+was still drifting outward when the run ended.
+
+### A bug worth recording
+
+The four runs before this one -- two on mdCATH, two on BBA -- were **invalid**,
+and their published numbers have been removed rather than corrected, because
+nothing about them is salvageable.
+
+`OperatorFlowLoss` runs its self-conditioning pass under `no_grad` *inside* the
+trainer's autocast region. Autocast caches the low-precision copy it makes of
+each `nn.Linear` weight; that `no_grad` pass filled the cache with copies
+carrying no autograd history, the real forward reused them, and **100% of the
+weights (132.1M of 132.2M) never entered the autograd graph**. Only LayerNorm
+and adaLN scales trained, because autocast keeps those in fp32 and so never
+caches them.
+
+It hid for four runs because the loss fell convincingly each time -- renormalizing
+a warm-started network goes a long way -- and validation tracked training
+throughout. What exposed it was a batch-size dependence: the self-conditioning
+pass is skipped when no sample is drawn for it, with probability
+`(1 - p) ** batch_size`. At batch 8 that is 1 step in 256, so the mdCATH runs'
+heads crawled to partially-trained values; at batch 32 it never happens, so the
+BBA runs' heads sat at *exactly* zero. Exact zeros in a checkpoint mean "never
+updated", not "trained badly", and that is what gave it away.
+
+The fix is `cache_enabled=False` on the trainer's autocast. Two things now guard
+it: a unit test asserting no parameter has `grad is None`, and a runtime check
+in `Trainer` that fails at step 0 if any trainable parameter got no gradient.
+A loss curve cannot distinguish learning from renormalizing a frozen network,
+so it should never have been the only thing being watched.
+
+## Limitations
+
+- **The structures are not force-field-valid.** Model frames sit ~1e5 kJ/mol
+  above MD frames, 93% of it steric clashes, with non-bonded atoms at 1.4 A.
+  This is the binding problem, and it makes any energy-based correction moot
+  until it is fixed. Check it with `steric_clashes`, not `bonded_geometry`.
+- **Nothing pins the stationary distribution.** No discrepancy is *demonstrated*
+  at current sampling (1.8 sigma on the folded fraction), but nothing in the
+  objective guarantees one would not appear with better statistics. Check this with
+  `examples/eval_bba.py` before reading anything thermodynamic off a rollout.
+- **The lag response is partial** (44% on BBA) and saturates at long lags.
+- **Long rollouts compound their own error.** There is no energy function
+  pulling a generated frame back onto the physical manifold. `rollout` reports
+  bond drift and per-step displacement so divergence is visible; the bonded
+  auxiliary loss slows it but does not prevent it.
+- **Only positions are modelled.** Velocities, solvent and box are not, so the
+  process being emulated is the position marginal of the real dynamics — which
+  is non-Markovian, and is approximated here by conditioning on a short history.
+- **The reference-frame canonicalization assumes a well-defined shape.** For a
+  structure whose inertia tensor is degenerate the Kabsch rotation can flip.
+  Not a practical concern for proteins.
+- **The in-package topology encoder is a fallback, not a trunk.** It encodes
+  residue type, chain layout and sequence separation; it is not a pairformer
+  over an evolutionary profile. Use the ESMFold2 cache when it exists.

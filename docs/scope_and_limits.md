@@ -1,0 +1,240 @@
+# Scope and limits: can this scheme capture protein dynamics?
+
+An honest assessment of what `md_operator` can and cannot be expected to do, so
+the claim boundary lives next to the code. Written against the measurements in
+[`training_scheme.md`](training_scheme.md) and the BBA run reported in the
+README.
+
+**Short answer: the formulation can, a trained model gets partway there, and
+one gap is not a tuning problem.**
+
+*Revised 2026-09-21.* An earlier version of this document concluded that the
+model could not capture dynamics at all. Every run behind that conclusion was
+affected by an autocast bug that left 100% of the weights frozen (see the README
+section "A bug worth recording"). On a correctly trained run the picture is
+considerably better, and the remaining limits are narrower and sharper than what
+was claimed here before.
+
+---
+
+## 1. What the formulation gets right
+
+Learning `p(x_{t+τ} | x_t, τ, T)` as a conditional generative model is the right
+object. It is the transition kernel, and *sampling* it is the correct way to
+handle a stochastic process — the conditional mean is not a physical
+configuration, and an L2-regressed emulator converges to that blur and then
+rolls out into it.
+
+Making the lag a continuous input rather than a training constant is the
+strongest part of the design, and not for elegance: it lets you take **one**
+100 ns step instead of a hundred 1 ns steps. Since the dominant failure mode of
+an autoregressive emulator is compounding error (§3.1), reducing the number of
+applications is the main defense available.
+
+This framing is not speculative. [Timewarp][timewarp] learns the same kernel for
+peptides and takes steps of 10⁵–10⁶ fs; [ITO][ito] conditions a diffusion model
+on lag time specifically to get multiple time resolutions from one model, and
+emphasizes self-consistency across time scales — the same property this package
+calls the semigroup penalty. The SE(3) handling and the window superposition are
+likewise standard and worth keeping.
+
+So the disagreement with reality is not in the formulation.
+
+---
+
+## 2. What a correctly trained model does
+
+On 222.9 us of BBA folding, scored on a held-out 22.3 us (the README has the
+full table):
+
+| | model | MD |
+| --- | --- | --- |
+| bond RMS | 0.133 A | 0.046 A |
+| rollout bond RMS over 50 steps | 0.129 -> 0.135 A | 0.046 A |
+| rollout RMSD over 250 ns | 8.15 A | 7.44 A |
+| coverage inside MD's p1-p99 band | 94% | 100% |
+| per-atom mobility, pearson | 0.805 | 1.0 |
+| lag response 0.2 -> 125 ns | x1.77 | x2.75 |
+
+A rollout that stays stable across 50 autoregressive steps and lands where MD
+lands, and a real if incomplete dependence on lag. But the bond-RMS row above is
+misleading on its own: scored by an amber14/OBC2 energy the model's frames sit
+at +97,800 kJ/mol against MD's -5,600, and **93% of that gap is steric
+clashes** -- the closest non-bonded pair is 1.40 A, against 2.63 A in MD. Bonded
+neighbours are fine; non-bonded atoms are inside each other.
+
+The remaining shortfalls are a partial lag response (44% of what the data shows,
+saturating past 25 ns) and, more importantly, section 3.1 below.
+
+---
+
+## 3. Limits that are structural
+
+### 3.1 The learned kernel has no guaranteed invariant distribution
+
+Iterating an approximate kernel converges to *its* fixed point, not to the
+Boltzmann distribution. Nothing in a flow-matching objective constrains the
+stationary measure, so there is no reason for the sampled ensemble to be right.
+
+Measured on BBA: no discrepancy is *demonstrated*. With a 150-step burn-in and
+16 replicas compared against MD's own variation over matched 1.75 us blocks, the
+folded fraction is 10.0% +- 2.4% against MD's 3.9% +- 2.5% -- a 1.8 sigma
+difference, on a coordinate whose MD value itself ranges from 0% to 27% between
+blocks. Earlier "five-fold" and "three-fold" claims in this document were
+artifacts of a missing burn-in and a missing error bar.
+
+That is an absence of evidence rather than evidence of absence: nothing in the
+objective pins the stationary measure, and better statistics could still expose
+a gap.
+
+Per-step diagnostics locate the mechanism: the conditional spread is correct
+(1.07x MD's), so this is not a too-narrow kernel and sampling-time churn will
+not fix it; the conditional drift is compressed about two-fold, which predicts a
+*broader* ensemble and matches the slightly larger spread seen.
+
+That is worth stating precisely, because it is the opposite of the failure one
+expects. The emulator does not melt, it over-condenses. Either way the invariant
+measure is wrong, and more training does not fix it, because it is not a fitting
+error.
+
+The known remedy is to stop treating the model as an integrator and use it as
+an **MCMC proposal with a Metropolis-Hastings correction**, as
+[Timewarp][timewarp] does. Two things block that here, and the second is the
+one that matters:
+
+1. **No tractable proposal density.** MH needs `q(x|x')/q(x'|x)`, and a
+   flow-matching model has none -- which is exactly why Timewarp used a
+   normalizing flow. Estimating `log q` by integrating the ODE divergence gives
+   an unbiased *log*, not an unbiased ratio.
+2. **The proposals would all be rejected anyway.** With unguided model frames
+   ~1e5 kJ/mol above MD frames, an acceptance probability of `exp(-dE/kT)` is
+   indistinguishable from zero.
+
+Point 2 is now largely addressed by sampling-time guidance
+(:mod:`md_operator.guidance`), which brings the energy to +6,000 kJ/mol and
+removes every physically impossible frame, at no cost to the dynamics metrics.
+Point 1 stands, and is a property of the model class rather than of this
+implementation.
+
+So the realistic path to a correct ensemble is guidance rather than
+accept/reject: extend it from the hand-built steric term to real force-field
+gradients, which OpenMM supplies directly as forces and which would cover the
+bond and angle terms that now dominate the residual gap. That biases sampling
+toward low energy without claiming exactness -- which is what is available here,
+and worth being clear about.
+
+A weaker alternative is force guidance during generation, which biases samples
+toward low energy without an accept/reject step; there is active work in this
+direction for peptides.
+
+### 3.2 mdCATH does not contain the statistics being asked for
+
+Each replica is ~450 ns at 1 frame/ns. To learn a kernel at lag τ, the data must
+have *sampled* transitions at that lag. Two observations from the runs:
+
+- The trajectories have **not decorrelated** by the longest lag trained on. MD
+  heavy-atom step size at 320 K is still climbing — 2.05 A (1 ns) → 2.95 A
+  (10 ns) → 3.92 A (100 ns). The 100 ns kernel is therefore being estimated from
+  a handful of effectively independent samples per replica.
+- At 450 K these small domains partially unfold, so much of the "dynamics" at
+  the high-temperature end is not native-state dynamics at all.
+
+Slow conformational transitions are simultaneously the thing one most wants from
+a propagator and the thing least present in this dataset. No architecture
+recovers statistics the data does not contain.
+
+### 3.3 Transferability across folds is beyond the current state of the art
+
+The model is trained on 90 domains and asked to propagate 10 unseen ones.
+Published transferability for learned all-atom kernels is for **2–4 residue
+peptides** ([Timewarp][timewarp]); ITO's transferable results are likewise on
+small systems, with its all-atom-quality result coming from a coarse-grained
+model. Asking for a transferable kernel over 40–100 residue CATH domains is a
+large step past that, and should be treated as a research question rather than a
+tuning target.
+
+---
+
+## 4. What this can realistically deliver
+
+Ranked by how close it already is:
+
+1. **Stable time-coarsened rollouts on a single system** -- demonstrated: 50
+   steps of 5 ns with intact chemistry, landing where MD lands.
+2. **Local fluctuation structure**, i.e. which atoms are mobile. Working, with a
+   per-atom mobility correlation of 0.805.
+3. **Lag-dependent step size** -- partly: 44% of the required response,
+   saturating past 25 ns.
+4. **Correct equilibrium ensembles** -- undetermined. No discrepancy is
+   demonstrated at current sampling (1.8 sigma), but nothing guarantees one
+   would not appear with more, and the usual remedy (an MH correction) is
+   blocked twice over -- see section 3.1.
+
+What it will not deliver as designed: kinetics and rates, folding or unfolding
+pathways, or any observable that depends on the correct invariant measure
+without a correction step.
+
+---
+
+## 5. Choosing by goal
+
+These goals pull in different directions, so it is worth being explicit about
+which one is wanted.
+
+| goal | verdict | what to do |
+| --- | --- | --- |
+| **Thermodynamics / conformational ensembles** | the propagator is the hard road | the sibling `mol_ensemble_gen` targets this directly; BioEmu-style approaches sidestep dynamics entirely |
+| **Kinetics, rates, pathways** | not reachable from here | add a Metropolis correction, and use a dataset with real transition statistics — long trajectories on few systems, not short ones on many |
+| **A learned MD accelerator** | most tractable | drop transferability, train per-system or per-family, and lean on large-τ single steps |
+
+---
+
+## 6. Summary
+
+The scheme is a sound instance of a published idea, implemented on a strong
+all-atom backbone, with an evaluation sharp enough to localize its own failures
+-- including, eventually, a bug that had frozen the model entirely.
+
+Given a single system with enough sampling, it produces rollouts that stay
+stable for 50 autoregressive steps and land where MD lands, with a real if
+partial dependence on lag.
+
+What it does not produce is a physically valid *structure*. Model frames sit
+~1e5 kJ/mol above MD frames under an independent force field, 93% of it steric
+clashes, with non-bonded atoms at 1.4 A. That is the gap to close first, and it
+is ordinary supervised work -- a clash penalty on non-bonded pairs -- rather
+than a change of inference procedure. Until it is closed, the thermodynamic
+question cannot even be posed: an energy-based correction would reject every
+proposal, and the ensemble comparison that *can* be made today shows no
+significant discrepancy (1.8 sigma) mostly because BBA's folded population is
+poorly determined on the accessible timescale.
+
+The broader lesson is about the metrics rather than the model. Bond RMS looked
+healthy at 0.133 A while the structures were energetically impossible; only a
+criterion the model had never been trained against revealed it.
+
+---
+
+## References
+
+[timewarp]: https://arxiv.org/abs/2302.01170
+[ito]: https://arxiv.org/abs/2305.18046
+
+- **Timewarp: Transferable Acceleration of Molecular Dynamics by Learning
+  Time-Coarsened Dynamics** — Klein et al., NeurIPS 2023.
+  [arXiv:2302.01170](https://arxiv.org/abs/2302.01170). A normalizing flow over
+  `p(x_{t+τ}|x_t)` used as an MCMC proposal targeting Boltzmann; steps of
+  10⁵–10⁶ fs; transferable to unseen 2–4 residue peptides at all-atom
+  resolution.
+- **Implicit Transfer Operator Learning: Multiple Time-Resolution Surrogates for
+  Molecular Dynamics** — Schreiner, Winther, Olsson, NeurIPS 2023.
+  [arXiv:2305.18046](https://arxiv.org/abs/2305.18046),
+  [code](https://github.com/olsson-group/ito). Lag-conditioned diffusion models
+  with an SE(3)-equivariant architecture, generating self-consistent dynamics
+  across time scales.
+- Further reading, not consulted in detail here: *Force-Guided Bridge Matching
+  for Full-Atom Time-Coarsened Dynamics of Peptides*
+  ([arXiv:2408.15126](https://arxiv.org/abs/2408.15126)) on force guidance as an
+  alternative to accept/reject, and *Beyond Ensembles: Simulating All-Atom
+  Protein Dynamics in a Learned Latent Space*
+  ([arXiv:2509.02196](https://arxiv.org/abs/2509.02196)).

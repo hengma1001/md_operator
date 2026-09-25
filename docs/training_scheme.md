@@ -1,0 +1,351 @@
+# Training scheme and loss function
+
+How `md_operator` turns MD trajectories into a trained propagator: what one
+training example is, how the regression target is built, what is actually
+minimized, and where the scheme is currently known to be wrong.
+
+Notation: `x_t` is an all-atom structure in Angstrom, `τ` the lag, `T` the
+thermostat temperature, `A` the padded atom count, `K = history_len`.
+
+---
+
+## 1. The object being learned
+
+Not a trajectory and not a force field, but the family of Markov propagators
+
+```
+G_τ : p(x_t) → p(x_{t+τ})
+```
+
+represented by its transition kernel `p(x_{t+τ} | x_{t−(K−1)τ..t}, τ, T)`. The
+lag is an *input*, so one set of weights is the whole semigroup.
+
+The step is **sampled**, never regressed. MD at finite lag is stochastic, and the
+conditional mean `E[x_{t+τ} | x_t]` is not a physical configuration — it is an
+average over every basin reachable in `τ`. An L2-regressed emulator converges to
+that blur and then rolls out into it.
+
+---
+
+## 2. One training example
+
+From [`data/trajectory.py`](../src/md_operator/data/trajectory.py):
+
+1. Draw a lag `τ`, **log-uniform** over `[lag_frames_min, lag_frames_max]`.
+   Log-uniform because the interesting physics — bond vibration, rotamer flips,
+   loop motion, domain motion — is spread over decades, and a uniform draw
+   spends almost all its samples in the slowest decade.
+2. Take `K` history frames **spaced `τ` apart**, ending at `x_t`.
+3. Take the target `τ` further on: `x_{t+τ}`.
+
+The history spacing follows the lag rather than a fixed stride, and this is
+load-bearing rather than cosmetic. During rollout the only frames available are
+the ones the model itself produced, which are `τ` apart; a fixed-stride history
+would feed the velocity channel at the wrong time scale from the first generated
+step onward. `history_spacing: fixed` restores the naive behaviour for ablation.
+
+---
+
+## 3. Building the target
+
+From [`frames.py:encode_window`](../src/md_operator/frames.py). Two
+superpositions, with different jobs.
+
+```python
+last = history[:, -1]
+
+# (a) superpose every frame of the window onto the conditioning frame
+weights = mask.to(history.dtype)
+aligned = [apply_rigid(kabsch(history[:, i], last, weights), history[:, i])
+           for i in range(history.shape[1] - 1)]
+history = torch.stack([*aligned, last], dim=1)
+target  = apply_rigid(kabsch(target, last, weights), target)
+
+# (b) canonicalize: Kabsch the conditioning frame onto the reference structure
+transform = canonical_transform(last, reference_xyz, mask)
+hist_can  = apply_rigid(transform, history)
+tgt_can   = apply_rigid(transform, target)
+
+y = tgt_can - hist_can[:, -1]          # target == "displacement"
+y = y * mask.unsqueeze(-1)
+```
+
+**(a) removes global tumbling and diffusion.** MD is stored in lab coordinates
+where the solute tumbles freely. Measured on mdCATH: heavy-atom RMS displacement
+over 1 ns is **8.5 A raw and 1.95 A superposed**, for a protein with radius of
+gyration 12.9 A. Without this the target is mostly rigid-body noise — isotropic
+and unpredictable — and the conformational change is a small perturbation buried
+under it. Controlled by `superpose_window` (default on).
+
+**(b) makes the whole propagator exactly SE(3)-equivariant.** The backbone is an
+ordinary coordinate transformer with no equivariant structure, so instead of
+rebuilding it, the network is sandwiched between a Kabsch superposition onto the
+reference and its inverse. Because that transform is itself equivariant, the
+composite is exactly equivariant whatever the network does — verified to float32
+precision through a multi-step rollout in `tests/test_equivariance.py`. The
+reference is centred, so the canonical frame sits at the origin and the
+simulation box offset never reaches the network.
+
+The network's state input is positions then backward differences, scaled
+separately because they differ by an order of magnitude:
+
+```
+state = [ x_t / state_position_scale,
+          (x_t − x_{t−τ}) / state_velocity_scale, ... ]        # [B, A, 3K]
+```
+
+`decode_target` inverts all of this, so a sampled `y` returns to lab
+coordinates — up to the rigid motion (a) deliberately removed.
+
+---
+
+## 4. Flow matching, written as a weighted x₀ regression
+
+The propagator is an EDM `x₀`-predictor `D(y; σ)`. Flow matching lives on the
+linear path
+
+```
+y_s = (1 − s)·y₀ + s·ε ,    ε ~ N(0, I) ,   s: 0 = data → 1 = noise
+```
+
+and wants a velocity `v = dy_s/ds = ε − y₀`. The two are the same model under a
+change of variables:
+
+```
+y_s / (1 − s) = y₀ + σ·ε        with   σ = s / (1 − s)
+```
+
+so `ŷ₀ = D(y_s/(1−s); σ)`, and substituting `ε = (y_s − (1−s)y₀)/s`:
+
+```
+v̂ = (y_s − ŷ₀) / s        ⟹        ‖v̂ − v‖² = ‖ŷ₀ − y₀‖² / s²
+```
+
+**Velocity matching is exactly x₀ matching at weight `1/s²`.** That identity is
+why a flow-matching objective can train weights pretrained as an EDM denoiser,
+and why the loss below is written as an `x₀` regression: it keeps the network's
+EDM preconditioning intact and makes the weighting an explicit, swappable choice
+instead of an accident of parameterization.
+
+Training works directly in EDM space (`y_noisy = y + σ·ε`), which is the variable
+the preconditioner expects.
+
+---
+
+## 5. The loss
+
+From [`training/loss.py`](../src/md_operator/training/loss.py):
+
+```python
+t, sigma = sample_flow_time(b, time_dist=..., p_mean=..., p_std=...,
+                            sigma_data=cfg.sigma_data)
+eps      = randn_like(y) * mask
+y_noisy  = y + sigma[:, None, None] * eps
+
+y_hat = model(y_noisy, sigma, system=..., state=..., lag_ps=..., 
+              temperature_k=..., flow_t=t, self_cond=...)
+
+err  = _masked_mean_sq(y_hat - y, mask)        # per example, over real atoms only
+loss = (noise_weight(sigma, t) * err).mean()
+```
+
+### 5.1 The noise draw
+
+```
+σ = σ_data · exp(p),   p ~ N(p_mean, p_std)     ⟺     t = sigmoid(ln σ_data + p)
+```
+
+**The `ln σ_data` shift is load-bearing.** Dropping it trains at `1/σ_data` of
+the intended noise level — harmless for a 1 A displacement target, a silent
+factor-of-16 bug for a 16 A structure target.
+
+`time_dist: uniform` draws `t ~ U(0,1)` instead: uniform in path time,
+deliberately not EDM-matched, and reasonable when training from scratch.
+
+### 5.2 The weighting
+
+| `weighting` | λ | rationale |
+| --- | --- | --- |
+| `edm` (default) | `(σ² + σ_d²)/(σ·σ_d)²` | Karras: equalizes effective target variance across noise levels |
+| `velocity` | `1/t²` | literal flow matching, per §4 |
+| `uniform` | `1` | raw Angstrom error; diagnostic only |
+
+### 5.3 Self-conditioning
+
+On a `self_cond_prob` fraction of the batch, a `no_grad` forward supplies its own
+`ŷ₀` estimate back through the pretrained second coordinate slot. The cost is one
+inference, not one training step, and it measurably sharpens few-step sampling.
+
+### 5.4 Auxiliary terms
+
+**Bonded geometry** (`bond_weight`). RMS bond-length deviation of the decoded
+prediction. Flow matching is distributional and perfectly content to place a
+little mass on stretched bonds; invisible in one sample, but a rollout visits its
+own tail thousands of times. On mdCATH this needs `with_bonds: true`, since the
+ESMFold2 conditioning cache carries no connectivity.
+
+**Semigroup** (`semigroup_weight`, off by default). `G_{a+b}` should equal
+`G_b ∘ G_a`. Both sides are distributions and the two branches draw independent
+noise, so the penalty matches the **second moment** of the displacement rather
+than samples. That is a genuine necessary condition and targets the failure mode
+that matters — a model whose single long step is less mobile than two short ones,
+which is what makes rollouts freeze. It is *not* sufficient: matching second
+moments does not match distributions. A regularizer, not a proof.
+
+### 5.5 Reported metrics
+
+`loss_flow`, `target_rmse_A`, `sigma_median`, `target_scale_A`, plus
+`loss_bond` / `loss_semigroup` when enabled. `sigma_median` against
+`target_scale_A` is the single most informative pair in the log — see §8.
+
+---
+
+## 6. Preconditioning inside the network
+
+From [`model/propagator.py`](../src/md_operator/model/propagator.py):
+
+```python
+r_noisy = y_noisy * rsqrt(σ² + σ_d²)                                    # input
+out = (σ_d²/(σ_d²+σ²)) · y_noisy + (σ_d·σ/√(σ_d²+σ²)) · update          # output
+```
+
+The module is therefore a clean `x₀`-predictor and nothing about the noise
+schedule lives inside it. Masked atoms are zeroed on the way out.
+
+---
+
+## 7. The optimization loop
+
+From [`training/trainer.py`](../src/md_operator/training/trainer.py):
+AdamW(β = 0.9, 0.95), cosine decay with linear warmup, gradient clipping, EMA,
+bf16 autocast (fp16 additionally gets a `GradScaler`; bf16 has fp32's exponent
+range and needs none).
+
+One piece that is not boilerplate:
+
+```python
+{"params": base_params, "lr": lr},
+{"params": new_params,  "lr": lr * new_head_lr_multiplier},   # default 10x
+```
+
+A warm-started backbone is already near a good solution while `state_linear` and
+the lag/temperature embeddings start at **exactly zero** — they are
+zero-initialized so a warm-started model begins by reproducing the pretrained
+denoiser and learns dynamics as a departure from it. One learning rate either
+creeps on the new heads or wrecks the old ones.
+
+Validation is seeded. Unseeded, two evaluations of the same weights differ by a
+few percent — the same order as the effects being compared between checkpoints.
+
+---
+
+## 8. Weighting, and a bug that masqueraded as one
+
+`noise_weight` corrects for the noise level, but `sigma_data` is a single global
+constant while the true target scale is a function of the conditioning. Measured
+on 100 mdCATH domains, the superposed displacement runs from 2.05 A (320 K, 1 ns)
+to 13.79 A (450 K, 100 ns). The residual is squared, so the relative contribution
+to the gradient spans roughly 45:1 across those conditions, almost all of it
+between temperatures rather than between lags. Normalizing the target by its
+expected scale per window -- predicting a direction under a separately handled
+magnitude -- is the principled fix, and it has **not** been tested.
+
+It has not been tested because a long detour intervened, and the detour is the
+more useful lesson.
+
+Four runs were spent concluding that the weighting was starving the
+conditioning: on mdCATH the lag response came out at 8% and 9% of what the data
+shows, and on BBA at -2%. Two successive changes were made on that basis --
+raising `p_mean` from -1.2 to 0, then capping the weight with min-SNR -- and the
+second did nothing at all.
+
+All four runs were invalid. `OperatorFlowLoss` runs its self-conditioning pass
+under `no_grad` *inside* the trainer's autocast region; autocast caches the
+low-precision copy of each `nn.Linear` weight, that `no_grad` pass filled the
+cache with copies carrying no autograd history, and **100% of the weights never
+entered the autograd graph**. Only LayerNorm and adaLN scales trained. The loss
+fell convincingly throughout, because renormalizing a warm-started network goes
+a long way.
+
+What finally exposed it: the self-conditioning pass is skipped when no sample is
+drawn for it, with probability `(1 - self_cond_prob) ** batch_size`. At batch 8
+that is one step in 256, so the mdCATH runs' conditioning heads crawled to
+partially-trained values; at batch 32 it never happens, so the BBA runs' heads
+sat at *exactly* zero. Exact zeros mean "never updated", not "trained badly".
+
+On a correctly trained BBA run the lag response is 44% of the required value
+rather than -2%, so the conditioning does learn once gradients reach it, and the
+weighting question above is still open rather than answered.
+
+Guards now in place, in increasing order of how early they fire:
+
+* `Trainer._autocast` sets `cache_enabled=False`, with the reasoning at the
+  call site.
+* `Trainer._assert_all_parameters_train` raises at step 0 if any trainable
+  parameter has `grad is None`.
+* `tests/test_training.py::test_every_weight_receives_gradient` pins the
+  invariant offline.
+
+### Auxiliary geometry penalties do not transfer from the mean to the sample
+
+Both `bond_weight` and `clash_weight` act on ``decode_target(y_hat, ...)`` --
+the model's ``x0`` prediction at one sampled noise level. That turns out to be
+the wrong object, and the effect is large enough to make both terms nearly
+useless for their stated purpose.
+
+A direct measurement on a trained BBA model, of the clash penalty evaluated on
+the ``x0`` prediction at a range of noise levels, against the same penalty on
+the ODE sample the model actually emits:
+
+| evaluated on | clash term |
+| --- | --- |
+| ``x0`` prediction, sigma 0.05 | 0.0000 |
+| ``x0`` prediction, sigma 5.74 (the training median) | 0.0096 |
+| ``x0`` prediction, sigma 30 | 0.0241 |
+| **the ODE sample** | **0.0332** |
+
+The penalty never sees the object that is broken. An ``x0`` prediction is a
+posterior *mean*: averaging over the conditional distribution smooths away the
+atomic detail, and with it the clashes. The sample is a *draw*, carrying that
+detail, and the clashes are produced during the integration rather than being
+present in any single ``x0`` estimate.
+
+Trained with `clash_weight: 0.2`, the term fell 11x during training (0.129 to
+0.0119 on validation) and changed **nothing** at the sample level: the closest
+non-bonded pair went from 1.40 A to 1.26 A, clashing frames stayed at 100%, and
+the amber14 energy went from +97,800 to +118,500 kJ/mol. Every other metric
+moved within noise. It optimized exactly what it was pointed at, and what it was
+pointed at was not the problem.
+
+The fix has to put the penalty on a sample. Applying more weight at low sigma is
+not a substitute: the table above shows the term is *smallest* there, because at
+low noise the prediction is nearly the input.
+
+Two ways to do it. A short *differentiable* ODE during training -- a few Euler
+steps with gradient, which :class:`SemigroupPenalty` already does -- at roughly
+4-5x the cost per step. Or, far cheaper and requiring no retraining at all,
+**apply the same term as guidance during sampling**
+(:mod:`md_operator.guidance`): after each denoising step, push the ``x0``
+estimate a capped distance down the energy gradient. Measured, that takes the
+closest non-bonded pair from 1.26 A to 2.26 A and the amber14 energy from
++97,800 to +6,000 kJ/mol, with every dynamics metric unchanged within noise.
+The training-loss route was not merely weaker; it was aimed at the wrong
+object.
+
+A second, smaller point stands on its own:
+---
+
+## 9. Configuration surface
+
+| block | dataclass | selected fields |
+| --- | --- | --- |
+| `model` | `MDOperatorConfig` | `target`, `sigma_data`, `history_len`, `superpose_window`, `lag_conditioning`, `lag_ref_ps`, `temperature_conditioning`, `self_conditioning`, `state_*_scale` |
+| `window` | `WindowDataset` | `lag_frames_min/max`, `lag_sampling`, `history_spacing`, `drop_short` |
+| `loss` | `LossConfig` | `weighting`, `time_dist`, `p_mean`, `p_std`, `self_cond_prob`, `bond_weight`, `semigroup_weight` |
+| `train` | `TrainConfig` | `steps`, `batch_size`, `lr`, `new_head_lr_multiplier`, `warmup_steps`, `grad_clip`, `ema_decay`, `amp_dtype` |
+
+Worked configs: [`examples/train_mdcath_100.yaml`](../examples/train_mdcath_100.yaml)
+and [`examples/train_mdcath_100_v2.yaml`](../examples/train_mdcath_100_v2.yaml).
+Scoring: [`examples/eval_mdcath.py`](../examples/eval_mdcath.py), which reports
+the response ratios above directly — the training loss looks healthy either way
+and reveals none of it.
