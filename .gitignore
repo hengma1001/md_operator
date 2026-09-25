@@ -127,3 +127,9 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Training output: checkpoints run to ~1.5 GB each.
+runs/
+
+# Prepared trajectory arrays: multi-GB coordinate memmaps.
+/data/

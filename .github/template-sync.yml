@@ -16,5 +16,5 @@ files:
 
   - "!.github/workflows/template-sync.yml"
   - "!.github/template-sync.yml"
-  - "!src/python_package"
+  - "!src/md_operator"
   - "!tests/test_methods.py"

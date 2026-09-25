@@ -19,12 +19,12 @@ sys.path.insert(0, os.path.abspath("../src/"))
 
 # -- Project information -----------------------------------------------------
 
-project = "python_package"
+project = "md_operator"
 copyright = "2023, Heng Ma"
 author = "Heng Ma"
 
 # The full version, including alpha/beta/rc tags
-_init_py = os.path.join(os.path.dirname(__file__), "..", "src", "python_package", "__init__.py")
+_init_py = os.path.join(os.path.dirname(__file__), "..", "src", "md_operator", "__init__.py")
 with open(_init_py) as _fh:
     release = re.search(r'^__version__ = "(.*)"', _fh.read(), re.M).group(1)
 
@@ -42,6 +42,7 @@ extensions = [
     "sphinx.ext.viewcode",  # Add links to highlighted source code
     "sphinx.ext.napoleon",  # to render Google format docstrings
     "sphinx.ext.githubpages",
+    "myst_parser",  # the .md files in this directory are unreadable without it
 ]
 
 # Add any paths that contain templates here, relative to this directory.

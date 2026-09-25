@@ -3,30 +3,49 @@ requires = ["flit_core >=2,<4"]
 build-backend = "flit_core.buildapi"
 
 [project]
-name = "py-project-toml"
+name = "md-operator"
 authors = [
-    {name = "Heng Ma", email = "maheng1991@hotmail.com"},
+    {name = "Heng Ma", email = "hengma@uchicago.edu"},
 ]
-description = "Sample Python Project for creating a new Python Module"
+description = "A neural operator that emulates molecular dynamics, built on ESMFold2's all-atom denoiser"
 readme = "README.md"
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 requires-python = ">=3.10.1"
 dynamic = ["version"]
+dependencies = [
+    # nn.RMSNorm and F.rms_norm, used throughout the atom stack, land in 2.4
+    "torch>=2.4",
+    "numpy>=1.24",
+]
 
 [project.optional-dependencies]
-spark = [
-    "pyspark>=3.0.0"
+# Reading PDB/XTC/DCD topologies and trajectories. Everything else in the
+# package works on plain .npy coordinate arrays, so this stays optional.
+traj = [
+    "mdtraj>=1.9",
+    # mdCATH ships as HDF5, one file per domain
+    "h5py>=3.8",
+]
+# The YAML-driven CLI; the Python API needs none of it.
+cli = [
+    "pyyaml>=6.0",
 ]
 test = [
-    "bandit[toml]==1.7.5",
+    # bandit < 1.8 pulls its version from pbr, which it no longer declares, and
+    # pylint < 3.0 ships astroid < 3.0, which cannot parse Python 3.12's PEP 695
+    # syntax and dies on any module that imports torch. Both are floor pins
+    # rather than exact ones for that reason -- CI tests 3.10 through 3.12.
+    "bandit[toml]>=1.8",
     "black==23.3.0",
     "check-manifest==0.49",
     "flake8-bugbear==23.5.9",
@@ -34,27 +53,43 @@ test = [
     "flake8-formatter_junit_xml",
     "flake8",
     "flake8-pyproject",
-    "pre-commit==3.3.1",
-    "pylint==2.17.4",
+    "pre-commit>=3.3",
+    "pylint>=3.1",
     "pylint_junit",
-    "pytest-cov==4.0.0",
-    "pytest-mock<3.10.1",
+    "pytest-cov>=4.0",
+    "pytest-mock>=3.10",
     "pytest-runner",
-    "pytest==7.3.1",
+    "pytest>=7.3",
     "pytest-github-actions-annotate-failures",
-    "shellcheck-py==0.9.0.2"
+    "shellcheck-py>=0.9"
 ]
 all = [
-    "py-project-toml[spark,test]"
+    "md-operator[traj,cli,test]"
 ]
 
+# --- CUDA build pin -------------------------------------------------------
+# PyPI's default torch wheel now targets CUDA 13, which will not initialize on a
+# driver older than 13.0. Pin the CUDA 12.6 wheels, which work on any 12.x
+# driver. Change the index (cu128, cu130, or `cpu`) to match your machine;
+# `nvidia-smi` prints the driver's CUDA version in its header.
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+
+[project.scripts]
+md-operator = "md_operator.cli:main"
+
 [project.urls]
-Documentation = "https://github.com/hengma1001/MS-python-package-template/tree/main#readme"
-Source = "https://github.com/hengma1001/MS-python-package-template"
-Tracker = "https://github.com/hengma1001/MS-python-package-template/issues"
+Documentation = "https://github.com/hengma1001/md_operator/tree/main#readme"
+Source = "https://github.com/hengma1001/md_operator"
+Tracker = "https://github.com/hengma1001/md_operator/issues"
 
 [tool.flit.module]
-name = "python_package"
+name = "md_operator"
 
 [tool.bandit]
 exclude_dirs = ["build","dist","tests","scripts"]
@@ -127,9 +162,7 @@ testpaths = "tests"
 junit_family = "xunit2"
 markers = [
     "integration: marks as integration test",
-    "notebooks: marks as notebook test",
     "gpu: marks as gpu test",
-    "spark: marks tests which need Spark",
     "slow: marks tests as slow",
     "unit: fast offline tests",
 ]
@@ -137,29 +170,18 @@ markers = [
 [tool.tox]
 legacy_tox_ini = """
 [tox]
-envlist = py, integration, spark, all
+envlist = py, slow, all
 
 [testenv]
 commands =
-    pytest -m "not integration and not spark" {posargs}
+    pytest -m "unit" {posargs}
 
-[testenv:integration]
+[testenv:slow]
 commands =
-    pytest -m "integration" {posargs}
-
-[testenv:spark]
-extras = spark
-setenv =
-       PYSPARK_DRIVER_PYTHON = {envpython}
-       PYSPARK_PYTHON = {envpython}
-commands =
-    pytest -m "spark" {posargs}
+    pytest -m "slow" {posargs}
 
 [testenv:all]
 extras = all
-setenv =
-       PYSPARK_DRIVER_PYTHON = {envpython}
-       PYSPARK_PYTHON = {envpython}
 commands =
     pytest {posargs}
 """
@@ -186,6 +208,21 @@ unsafe-load-any-extension="no"
 
 [tool.pylint.'MESSAGES CONTROL']
 enable="c-extension-no-member"
+# Lazy imports are deliberate here (keeping `import md_operator` torch-free, and
+# keeping optional dependencies optional), the vendored transformer primitives
+# are intentionally parallel to their ESMFold2 originals, and torch's C
+# extensions defeat static member inference.
+disable = [
+    "import-outside-toplevel",
+    "duplicate-code",
+    "too-few-public-methods",
+    "no-member",
+    "cyclic-import",
+    "fixme",
+    # `dict(system=..., state=...)` reads better than a brace literal for what is
+    # conceptually a kwargs bundle, and that is how these call sites use it.
+    "use-dict-literal",
+]
 
 [tool.pylint.'REPORTS']
 evaluation="10.0 - ((float(5 * error + warning + refactor + convention) / statement) * 10)"
@@ -199,7 +236,8 @@ never-returning-functions="sys.exit"
 
 [tool.pylint.'BASIC']
 argument-naming-style="snake_case"
-attr-naming-style="snake_case"
+# `Wqkv` and friends keep the pretrained parameter names, which are not snake_case
+attr-naming-style="any"
 bad-names= [
     "foo",
     "bar"
@@ -207,7 +245,10 @@ bad-names= [
 class-attribute-naming-style="any"
 class-naming-style="PascalCase"
 const-naming-style="UPPER_CASE"
-docstring-min-length=-1
+# Skip the docstring requirement for bodies of fewer than 5 lines: a one-line
+# property or accessor is its own documentation, and a mandated docstring there
+# is noise that crowds out the ones that carry real information.
+docstring-min-length=5
 function-naming-style="snake_case"
 good-names= [
     "i",
@@ -230,7 +271,7 @@ ignore-long-lines="^\\s*(# )?.*['\"]?<?https?://\\S+>?"
 indent-after-paren=4
 indent-string='    '
 max-line-length=120
-max-module-lines=1000
+max-module-lines=1500
 single-line-class-stmt="no"
 single-line-if-stmt="no"
 
@@ -260,7 +301,7 @@ check-str-concat-over-line-jumps="no"
 
 [tool.pylint.'TYPECHECK']
 contextmanager-decorators="contextlib.contextmanager"
-generated-members="numpy.*,np.*,pyspark.sql.functions,collect_list"
+generated-members="numpy.*,np.*,torch.*"
 ignore-mixin-members="yes"
 ignore-none="yes"
 ignore-on-opaque-inference="yes"
@@ -300,16 +341,20 @@ valid-classmethod-first-arg="cls"
 valid-metaclass-classmethod-first-arg="cls"
 
 [tool.pylint.'DESIGN']
-max-args=5
-max-attributes=7
-max-bool-expr=5
-max-branches=12
-max-locals=15
+# A denoiser forward genuinely takes a dozen conditioning tensors, and the
+# transformer blocks genuinely have many sub-modules; the template defaults are
+# tuned for business logic, not for model code.
+max-args=25
+max-positional-arguments=25
+max-attributes=40
+max-bool-expr=6
+max-branches=20
+max-locals=40
 max-parents=7
-max-public-methods=20
-max-returns=6
-max-statements=50
-min-public-methods=2
+max-public-methods=30
+max-returns=8
+max-statements=80
+min-public-methods=0
 
 [tool.pylint.'IMPORTS']
 allow-wildcard-with-all="no"
