@@ -168,6 +168,10 @@ is currently known to be wrong.
 [`docs/scope_and_limits.md`](docs/scope_and_limits.md) answers the prior
 question of what this approach can and cannot capture in principle, and which
 of its gaps are engineering rather than structural.
+[`docs/sampling_efficiency.md`](docs/sampling_efficiency.md) measures the thing
+an accelerator exists for -- independent configurations per unit compute --
+against real MD on the same GPU, and explains why the favourable ratio there
+should not be quoted on its own.
 
 **SE(3) equivariance by canonicalization, not by architecture.** The backbone is
 an ordinary coordinate transformer. Rather than rebuild it as an equivariant
