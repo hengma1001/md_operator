@@ -95,3 +95,18 @@ Training and rollout
    :members:
    :undoc-members:
    :show-inheritance:
+
+.. automodule:: md_operator.guidance
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: md_operator.forcefield
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: md_operator.thermodynamics
+   :members:
+   :undoc-members:
+   :show-inheritance:
