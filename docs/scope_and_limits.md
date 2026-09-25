@@ -76,12 +76,33 @@ Iterating an approximate kernel converges to *its* fixed point, not to the
 Boltzmann distribution. Nothing in a flow-matching objective constrains the
 stationary measure, so there is no reason for the sampled ensemble to be right.
 
-Measured on BBA: no discrepancy is *demonstrated*. With a 150-step burn-in and
-16 replicas compared against MD's own variation over matched 1.75 us blocks, the
-folded fraction is 10.0% +- 2.4% against MD's 3.9% +- 2.5% -- a 1.8 sigma
-difference, on a coordinate whose MD value itself ranges from 0% to 27% between
-blocks. Earlier "five-fold" and "three-fold" claims in this document were
-artifacts of a missing burn-in and a missing error bar.
+Measured on BBA: no discrepancy is *demonstrated*, and the more carefully it is
+measured the clearer it becomes that this system cannot settle the question.
+
+Along two collective variables, against how far MD disagrees with itself when
+split into blocks (:mod:`md_operator.thermodynamics`):
+
+| | JS(model, MD) | JS(MD, MD) median / worst | verdict |
+| --- | --- | --- | --- |
+| radius of gyration | 0.0094 | 0.0172 / 0.0729 | 0.1x the floor |
+| native contacts Q | 0.0168 | 0.0455 / 0.0679 | 0.2x the floor |
+
+And on the quantity that actually matters, the folding free energy:
+MD 5.72 +- 2.12 kJ/mol against the model's 8.83 +- 1.73, a difference of
+**+3.1 +- 2.7 kJ/mol (1.1 sigma, +1.2 kT)**, stable across contact thresholds.
+
+The reason to trust that verdict over the earlier ones is what happens to the
+naive statistic. Counting frames below an RMSD cutoff gave 10.0% for the model
+on one rollout and **0.8% on another** -- same model, same seed, different
+length -- against MD's 4.4%, because the per-replica spread runs from 0% to 25%.
+The folded population of this system is not determined at any sampling either
+side can afford. Both the "over-folded" and "under-folded" readings earlier in
+this project's history were noise.
+
+The two criteria are at least mutually consistent: among frames below 2.5 A
+RMSD, the median native-contact fraction is 1.000 for the model exactly as for
+MD, so the structures that are close really are folded. The disagreement was
+never structural, only statistical.
 
 That is an absence of evidence rather than evidence of absence: nothing in the
 objective pins the stationary measure, and better statistics could still expose
