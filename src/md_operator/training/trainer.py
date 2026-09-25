@@ -1,0 +1,319 @@
+"""A single-process trainer for the MD operator.
+
+Deliberately small: an optimizer, a cosine schedule, an EMA, gradient clipping,
+checkpoints and a validation pass. Anything bigger (DDP, sharding, schedulers
+with opinions) belongs in the caller's launcher, not in the library -- the model
+and the loss are the parts worth being opinionated about.
+
+Two details that are not boilerplate:
+
+* **The dynamics heads get their own learning rate.** A warm-started backbone is
+  already near a good solution while ``state_linear`` and the lag embedding start
+  at exactly zero; training both at one rate either creeps on the new heads or
+  wrecks the old ones. The default is a 10x multiplier on the new parameters.
+* **Validation is seeded.** With the noise draw coming off the global RNG, two
+  evaluations of the same weights differ by a few percent -- the same order as
+  the improvements being measured between checkpoints.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import torch
+from torch import nn
+from torch.utils.data import DataLoader
+
+from ..config import MDOperatorConfig
+from ..data.trajectory import WindowDataset, collate_windows
+from ..model.propagator import MDPropagator
+from .loss import LossConfig, OperatorFlowLoss
+
+__all__ = ["EMA", "TrainConfig", "Trainer"]
+
+
+@dataclass
+class TrainConfig:
+    """Optimization settings. The model's own shape lives in ``MDOperatorConfig``."""
+
+    steps: int = 10_000
+    batch_size: int = 8
+    lr: float = 1e-4
+    new_head_lr_multiplier: float = 10.0
+    weight_decay: float = 0.01
+    warmup_steps: int = 500
+    grad_clip: float = 1.0
+    ema_decay: float = 0.999
+    amp_dtype: str = "bfloat16"  # "bfloat16", "float16" or "none"
+    num_workers: int = 0
+    log_every: int = 50
+    val_every: int = 1000
+    val_batches: int = 20
+    ckpt_every: int = 1000
+    out_dir: str = "runs/md_operator"
+    seed: int = 0
+    device: str = "cuda" if torch.cuda.is_available() else "cpu"
+    loss: LossConfig = field(default_factory=LossConfig)
+
+
+class EMA:
+    """Exponential moving average of the parameters, kept on the model's device."""
+
+    def __init__(self, model: nn.Module, decay: float = 0.999) -> None:
+        self.decay = decay
+        self.shadow = {k: v.detach().clone().float() for k, v in model.state_dict().items() if v.is_floating_point()}
+
+    @torch.no_grad()
+    def update(self, model: nn.Module) -> None:
+        for k, v in model.state_dict().items():
+            if k in self.shadow:
+                self.shadow[k].mul_(self.decay).add_(v.detach().float(), alpha=1.0 - self.decay)
+
+    def state_dict(self) -> dict:
+        return self.shadow
+
+    @torch.no_grad()
+    def copy_to(self, model: nn.Module) -> None:
+        own = model.state_dict()
+        for k, v in self.shadow.items():
+            own[k].copy_(v.to(own[k].dtype))
+
+
+def _cosine_lr(step: int, cfg: TrainConfig) -> float:
+    if step < cfg.warmup_steps:
+        return (step + 1) / max(1, cfg.warmup_steps)
+    progress = (step - cfg.warmup_steps) / max(1, cfg.steps - cfg.warmup_steps)
+    return 0.5 * (1.0 + math.cos(math.pi * min(progress, 1.0)))
+
+
+class Trainer:
+    """Train an :class:`MDPropagator` on windowed trajectories."""
+
+    def __init__(
+        self,
+        model: MDPropagator,
+        train_dataset: WindowDataset,
+        config: TrainConfig | None = None,
+        val_dataset: WindowDataset | None = None,
+    ) -> None:
+        self.cfg = config or TrainConfig()
+        self.model = model.to(self.cfg.device)
+        self.train_dataset = train_dataset
+        self.val_dataset = val_dataset
+        self.loss_fn = OperatorFlowLoss(model.config, self.cfg.loss)
+        self.out_dir = Path(self.cfg.out_dir)
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+
+        new_names = set(model.new_head_parameter_names())
+        new_params = [p for n, p in model.named_parameters() if n in new_names and p.requires_grad]
+        base_params = [p for n, p in model.named_parameters() if n not in new_names and p.requires_grad]
+        self.optimizer = torch.optim.AdamW(
+            [
+                {"params": base_params, "lr": self.cfg.lr},
+                {"params": new_params, "lr": self.cfg.lr * self.cfg.new_head_lr_multiplier},
+            ],
+            weight_decay=self.cfg.weight_decay,
+            betas=(0.9, 0.95),
+        )
+        self._base_lrs = [g["lr"] for g in self.optimizer.param_groups]
+        self.ema = EMA(self.model, self.cfg.ema_decay) if self.cfg.ema_decay > 0 else None
+        # fp16 autocast underflows small gradients without a scaler; bf16 has the
+        # exponent range of fp32 and needs none.
+        self._scaler = torch.amp.GradScaler("cuda", enabled=self._amp_dtype() is torch.float16)
+        self.step = 0
+        self.history: list[dict] = []
+
+    # ------------------------------------------------------------- plumbing --
+    def _loader(self, dataset: WindowDataset, shuffle: bool) -> DataLoader:
+        sources = dataset.sources
+        return DataLoader(
+            dataset,
+            batch_size=self.cfg.batch_size,
+            shuffle=shuffle,
+            num_workers=self.cfg.num_workers,
+            drop_last=True,
+            collate_fn=lambda b: collate_windows(b, sources),
+            persistent_workers=self.cfg.num_workers > 0,
+        )
+
+    def _to_device(self, batch: dict) -> dict:
+        dev = self.cfg.device
+        out = dict(batch)
+        out["system"] = batch["system"].to(dev)
+        for k in ("history", "target", "lag_ps", "temperature_k"):
+            if k in out and out[k] is not None:
+                out[k] = out[k].to(dev)
+        return out
+
+    def _amp_dtype(self):
+        if self.cfg.amp_dtype == "none" or not self.cfg.device.startswith("cuda"):
+            return None
+        if self.cfg.amp_dtype not in ("bfloat16", "float16"):
+            raise ValueError(f"amp_dtype must be 'bfloat16', 'float16' or 'none', got {self.cfg.amp_dtype!r}")
+        return torch.bfloat16 if self.cfg.amp_dtype == "bfloat16" else torch.float16
+
+    def _autocast(self):
+        """Autocast for the training step, with the weight-cast cache **off**.
+
+        This is not a performance knob, it is a correctness one. Autocast caches
+        the low-precision copy it makes of each ``nn.Linear`` weight. The
+        self-conditioning pass in :class:`~md_operator.training.loss.OperatorFlowLoss`
+        runs under ``no_grad`` *inside* this region, so it fills that cache with
+        copies that carry no autograd history; the real forward then reuses them
+        and the fp32 parameters are never added to the graph. The symptom is
+        silent and total -- ``p.grad is None`` for **100% of the weights**, with
+        only LayerNorm and adaLN scales (which autocast keeps in fp32, and so
+        never caches) still training. The loss still falls, because renormalizing
+        a warm-started network goes a long way, so nothing looks wrong.
+
+        It escapes notice even more easily because the self-conditioning pass is
+        skipped when no sample is drawn for it, which happens with probability
+        ``(1 - self_cond_prob) ** batch_size``. At batch 8 that is 1 step in 256
+        and the heads creep along; at batch 32 it never happens and they stay at
+        exactly their initialization. Four training runs were lost to this before
+        the batch-size dependence gave it away.
+
+        Disabling the cache costs one weight cast per layer per forward.
+        """
+        dtype = self._amp_dtype()
+        if dtype is None:
+            return torch.autocast(device_type="cpu", enabled=False)
+        return torch.autocast(device_type="cuda", dtype=dtype, cache_enabled=False)
+
+    # ---------------------------------------------------------------- train --
+    def train(self) -> dict:
+        """Run the training loop to ``cfg.steps``, checkpointing as it goes."""
+        torch.manual_seed(self.cfg.seed)
+        loader = self._loader(self.train_dataset, shuffle=True)
+        self.model.train()
+        started = time.time()
+        running: dict[str, float] = {}
+
+        while self.step < self.cfg.steps:
+            for batch in loader:
+                if self.step >= self.cfg.steps:
+                    break
+                batch = self._to_device(batch)
+
+                scale = _cosine_lr(self.step, self.cfg)
+                for group, base in zip(self.optimizer.param_groups, self._base_lrs):
+                    group["lr"] = base * scale
+
+                with self._autocast():
+                    loss, metrics = self.loss_fn(self.model, batch)
+                self.optimizer.zero_grad(set_to_none=True)
+                self._scaler.scale(loss).backward()
+                self._scaler.unscale_(self.optimizer)
+                grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip)
+                self._scaler.step(self.optimizer)
+                self._scaler.update()
+                if self.ema is not None:
+                    self.ema.update(self.model)
+
+                if self.step == 0:
+                    self._assert_all_parameters_train()
+
+                metrics["grad_norm"] = float(grad_norm)
+                metrics["lr"] = self.optimizer.param_groups[0]["lr"]
+                for k, v in metrics.items():
+                    running[k] = running.get(k, 0.0) + v
+                self.step += 1
+
+                if self.step % self.cfg.log_every == 0:
+                    row = {k: v / self.cfg.log_every for k, v in running.items()}
+                    row.update(step=self.step, elapsed_s=round(time.time() - started, 1))
+                    self.history.append(row)
+                    print(
+                        f"[{self.step:>7}] loss {row['loss']:.4f}  "
+                        f"rmse {row.get('target_rmse_A', float('nan')):.3f} A  "
+                        f"lr {row['lr']:.2e}  |g| {row['grad_norm']:.2f}",
+                        flush=True,
+                    )
+                    running = {}
+
+                if self.val_dataset is not None and self.step % self.cfg.val_every == 0:
+                    val = self.validate()
+                    print(f"[{self.step:>7}] val {val}", flush=True)
+                    self.history.append({"step": self.step, **{f"val_{k}": v for k, v in val.items()}})
+
+                if self.step % self.cfg.ckpt_every == 0:
+                    self.save(self.out_dir / f"step_{self.step:08d}.pt")
+
+        self.save(self.out_dir / "final.pt")
+        (self.out_dir / "history.json").write_text(json.dumps(self.history, indent=2))
+        return {"steps": self.step, "elapsed_s": time.time() - started}
+
+    def _assert_all_parameters_train(self) -> None:
+        """Fail loudly at step 0 if any parameter is not in the autograd graph.
+
+        A trainable parameter with ``grad is None`` after a backward pass is
+        always a bug, and it is one the loss curve cannot show you: a partly
+        frozen network still optimizes whatever is left, so training looks
+        healthy. An autocast caching interaction once froze 100% of the weights
+        here and cost four runs before the exact zeros in a checkpoint gave it
+        away. One pass over the parameters, once, is cheap insurance against the
+        next variant of that.
+        """
+        dead = [n for n, p in self.model.named_parameters() if p.requires_grad and p.grad is None]
+        if dead:
+            raise RuntimeError(
+                f"{len(dead)} of {sum(1 for _ in self.model.parameters())} parameters received no "
+                f"gradient on the first step, so they will never train: {dead[:6]}"
+                + (" ..." if len(dead) > 6 else "")
+                + ". This is usually an autograd-graph break (a no_grad region, a detach, or an "
+                "autocast weight-cast cache), not a learning-rate problem."
+            )
+
+    @torch.no_grad()
+    def validate(self) -> dict:
+        """Seeded validation pass -- the seed is what makes runs comparable."""
+        if self.val_dataset is None:
+            return {}
+        self.model.eval()
+        gen = torch.Generator(device=self.cfg.device).manual_seed(self.cfg.seed + 1)
+        loader = self._loader(self.val_dataset, shuffle=False)
+        totals: dict[str, float] = {}
+        n = 0
+        for i, batch in enumerate(loader):
+            if i >= self.cfg.val_batches:
+                break
+            batch = self._to_device(batch)
+            with self._autocast():
+                _, metrics = self.loss_fn(self.model, batch, generator=gen)
+            for k, v in metrics.items():
+                totals[k] = totals.get(k, 0.0) + v
+            n += 1
+        self.model.train()
+        return {k: round(v / max(n, 1), 5) for k, v in totals.items()}
+
+    # ---------------------------------------------------------- checkpoints --
+    def save(self, path: str | Path) -> None:
+        """Write model, EMA, both configs and the step count, atomically."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "model": self.model.state_dict(),
+            "model_config": self.model.config.to_dict(),
+            "train_config": asdict(self.cfg),
+            "step": self.step,
+        }
+        if self.ema is not None:
+            payload["ema"] = self.ema.state_dict()
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        torch.save(payload, tmp)
+        tmp.replace(path)
+
+    @staticmethod
+    def load_model(path: str | Path, device: str = "cpu", use_ema: bool = True) -> MDPropagator:
+        """Rebuild a propagator from a checkpoint, preferring the EMA weights."""
+        blob = torch.load(path, map_location=device, weights_only=True)
+        model = MDPropagator(MDOperatorConfig.from_dict(blob["model_config"]))
+        state = blob["model"]
+        if use_ema and "ema" in blob:
+            state = {**state, **{k: v.to(state[k].dtype) for k, v in blob["ema"].items() if k in state}}
+        model.load_state_dict(state)
+        return model.to(device).eval()

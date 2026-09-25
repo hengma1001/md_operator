@@ -1,0 +1,273 @@
+"""The objective, and that it actually trains."""
+
+from __future__ import annotations
+
+import pytest
+import torch
+
+from md_operator.config import MDOperatorConfig
+from md_operator.data.trajectory import WindowDataset, collate_windows
+from md_operator.model import MDPropagator
+from md_operator.training import LossConfig, OperatorFlowLoss, TrainConfig, Trainer
+
+
+def _batch(source, n: int = 4, **ds_kwargs):
+    ds = WindowDataset([source], lag_frames_max=20, seed=0, **ds_kwargs)
+    return collate_windows([ds[i] for i in range(n)], [source])
+
+
+@pytest.mark.unit
+def test_loss_is_finite_and_reports_its_parts(config, source):
+    model = MDPropagator(config)
+    loss_fn = OperatorFlowLoss(config, LossConfig(bond_weight=0.1))
+    loss, metrics = loss_fn(model, _batch(source))
+    assert torch.isfinite(loss)
+    assert metrics["loss_flow"] > 0 and "loss_bond" in metrics
+    # the reported target scale is the displacement magnitude, which must be
+    # in the same ballpark as sigma_data or the noise band is mistuned
+    assert 0.05 < metrics["target_scale_A"] < 50.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("weighting", ["edm", "velocity", "uniform"])
+def test_every_weighting_produces_a_gradient(config, source, weighting):
+    model = MDPropagator(config)
+    loss_fn = OperatorFlowLoss(config, LossConfig(weighting=weighting))
+    loss, _ = loss_fn(model, _batch(source))
+    loss.backward()
+    grads = [p.grad for p in model.parameters() if p.grad is not None and p.grad.abs().sum() > 0]
+    assert grads, f"{weighting} weighting produced no gradient anywhere"
+
+
+@pytest.mark.unit
+def test_unknown_weighting_is_rejected():
+    with pytest.raises(ValueError, match="weighting must be"):
+        LossConfig(weighting="karras")
+
+
+@pytest.mark.unit
+def test_the_history_head_receives_gradient(config, source):
+    """If ``state_linear`` never learns, the model is not conditioned on the past."""
+    model = MDPropagator(config)
+    loss, _ = OperatorFlowLoss(config)(model, _batch(source))
+    loss.backward()
+    assert model.atom_encoder.state_linear.weight.grad.abs().sum() > 0
+    assert model.conditioning.scalars["lag"].proj.weight.grad.abs().sum() > 0
+
+
+@pytest.mark.unit
+def test_loss_falls_when_overfitting_a_single_window(config, source):
+    model = MDPropagator(config)
+    loss_fn = OperatorFlowLoss(config, LossConfig(self_cond_prob=0.0))
+    batch = _batch(source, n=2)
+    opt = torch.optim.AdamW(model.parameters(), lr=3e-3)
+
+    gen = torch.Generator().manual_seed(0)
+    before = float(
+        torch.stack(
+            [loss_fn(model, batch, generator=torch.Generator().manual_seed(k))[0].detach() for k in range(8)]
+        ).mean()
+    )
+    for _ in range(60):
+        loss, _ = loss_fn(model, batch, generator=gen)
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        opt.step()
+    after = float(
+        torch.stack(
+            [loss_fn(model, batch, generator=torch.Generator().manual_seed(k))[0].detach() for k in range(8)]
+        ).mean()
+    )
+    assert after < 0.8 * before, f"loss did not fall: {before:.4f} -> {after:.4f}"
+
+
+@pytest.mark.unit
+def test_trainer_runs_and_its_checkpoint_round_trips(config, source, tmp_path):
+    model = MDPropagator(config)
+    cfg = TrainConfig(
+        steps=6,
+        batch_size=2,
+        warmup_steps=2,
+        log_every=3,
+        val_every=1000,
+        ckpt_every=1000,
+        ema_decay=0.99,
+        device="cpu",
+        amp_dtype="none",
+        out_dir=str(tmp_path),
+    )
+    ds = WindowDataset([source], lag_frames_max=20, seed=0, samples_per_epoch=32)
+    trainer = Trainer(model, ds, cfg, val_dataset=ds)
+    summary = trainer.train()
+    assert summary["steps"] == 6
+    assert (tmp_path / "final.pt").exists()
+
+    restored = Trainer.load_model(tmp_path / "final.pt", device="cpu")
+    assert restored.config == config
+    assert restored.num_parameters() == model.num_parameters()
+
+
+@pytest.mark.unit
+def test_new_heads_get_their_own_learning_rate(config, source, tmp_path):
+    model = MDPropagator(config)
+    cfg = TrainConfig(
+        steps=1,
+        batch_size=2,
+        device="cpu",
+        amp_dtype="none",
+        out_dir=str(tmp_path),
+        new_head_lr_multiplier=10.0,
+        lr=1e-4,
+    )
+    trainer = Trainer(model, WindowDataset([source], lag_frames_max=20), cfg)
+    assert len(trainer.optimizer.param_groups) == 2
+    assert trainer.optimizer.param_groups[1]["lr"] == pytest.approx(1e-3)
+
+
+@pytest.mark.unit
+def test_validation_is_reproducible(config, source, tmp_path):
+    model = MDPropagator(config)
+    cfg = TrainConfig(steps=1, batch_size=2, val_batches=2, device="cpu", amp_dtype="none", out_dir=str(tmp_path))
+    ds = WindowDataset([source], lag_frames_max=20, seed=0, samples_per_epoch=16)
+    trainer = Trainer(model, ds, cfg, val_dataset=ds)
+    assert trainer.validate() == trainer.validate()
+
+
+@pytest.mark.unit
+def test_semigroup_penalty_is_finite_and_differentiable(source):
+    cfg = MDOperatorConfig.small(learned_topology_conditioning=True)
+    model = MDPropagator(cfg)
+    loss_fn = OperatorFlowLoss(cfg, LossConfig(semigroup_weight=1.0, semigroup_steps=2, self_cond_prob=0.0))
+    loss, metrics = loss_fn(model, _batch(source, n=2))
+    assert torch.isfinite(loss) and "loss_semigroup" in metrics
+    loss.backward()
+    assert model.atom_encoder.state_linear.weight.grad is not None
+
+
+@pytest.mark.unit
+def test_min_snr_caps_the_low_noise_blow_up(config):
+    """EDM's weight diverges as sigma -> 0; min-SNR must not."""
+    loss_fn = OperatorFlowLoss(config, LossConfig(weighting="min_snr", min_snr_gamma=5.0))
+    edm_fn = OperatorFlowLoss(config, LossConfig(weighting="edm"))
+    sigma = torch.tensor([1e-3, 0.1, 1.0, 10.0]) * config.sigma_data
+    t = sigma / (1 + sigma)
+
+    capped = loss_fn.noise_weight(sigma, t)
+    edm = edm_fn.noise_weight(sigma, t)
+    assert float(capped.max()) == pytest.approx(6.0 / config.sigma_data**2, rel=1e-5)
+    assert float(edm[0]) > 100 * float(capped[0]), "min-SNR should be far smaller at tiny sigma"
+    # and it must still agree with EDM wherever the cap is not active
+    assert torch.allclose(capped[-1], edm[-1], rtol=1e-5)
+
+
+@pytest.mark.unit
+def test_min_snr_moves_gradient_mass_to_high_noise(config, source):
+    """The point of the change: conditioning is only learnable at high sigma."""
+    from md_operator.model.flow import sample_flow_time
+
+    _, sigma = sample_flow_time(20000, sigma_data=config.sigma_data, p_mean=0.0, p_std=1.5)
+    t = sigma / (1 + sigma)
+    high = sigma > config.sigma_data
+
+    def mass(weighting, **kw):
+        w = OperatorFlowLoss(config, LossConfig(weighting=weighting, **kw)).noise_weight(sigma, t)
+        return float(w[high].sum() / w.sum())
+
+    assert mass("edm") < 0.05
+    assert mass("min_snr", min_snr_gamma=5.0) > 10 * mass("edm")
+    assert mass("min_snr", min_snr_gamma=1.0) > mass("min_snr", min_snr_gamma=10.0)
+
+
+@pytest.mark.unit
+def test_min_snr_gamma_must_be_positive():
+    with pytest.raises(ValueError, match="min_snr_gamma"):
+        LossConfig(weighting="min_snr", min_snr_gamma=0.0)
+
+
+@pytest.mark.unit
+def test_every_weight_receives_gradient(config, source):
+    """No parameter may silently stop learning.
+
+    Written after an autocast weight-cast cache froze 100% of the model for four
+    training runs: the self-conditioning ``no_grad`` pass filled the cache with
+    detached copies, the real forward reused them, and every ``nn.Linear`` weight
+    left the graph. The loss kept falling the whole time, because renormalizing a
+    warm-started network goes a long way -- so only a direct check like this one
+    can catch it. ``grad is None`` is the signature: not a small gradient, no
+    gradient at all.
+    """
+    model = MDPropagator(config)
+    loss_fn = OperatorFlowLoss(config, LossConfig(self_cond_prob=1.0))
+    loss, _ = loss_fn(model, _batch(source, n=2))
+    loss.backward()
+
+    dead = [n for n, p in model.named_parameters() if p.grad is None]
+    assert not dead, f"{len(dead)} parameters received no gradient, e.g. {dead[:5]}"
+
+
+@pytest.mark.unit
+def test_trainer_disables_the_autocast_weight_cache(config, source, tmp_path):
+    """The actual fix: the cast cache must be off, or the above regresses on GPU.
+
+    The failure is CUDA-specific and far too slow to reproduce through CPU
+    autocast, so pin the flag the fix sets rather than the behaviour it prevents.
+    """
+    trainer = Trainer(
+        MDPropagator(config),
+        WindowDataset([source], lag_frames_max=20),
+        TrainConfig(steps=1, batch_size=2, device="cpu", amp_dtype="none", out_dir=str(tmp_path)),
+    )
+    trainer.cfg.device = "cuda"  # the branch that builds a real autocast region
+    trainer.cfg.amp_dtype = "bfloat16"
+    assert trainer._autocast()._cache_enabled is False
+
+
+@pytest.mark.unit
+def test_clash_penalty_is_zero_on_real_geometry_and_positive_on_overlaps(system):
+    """Calibration property: the term must not fight the main loss on real data."""
+    from md_operator.evaluation import infer_bonds
+    from md_operator.training.loss import _clash_exclusion, steric_clash_error
+
+    sysc = infer_bonds(system, max_dist=3.0, in_place=False)
+    excluded = _clash_exclusion(sysc, 2)
+    ref = sysc.reference_xyz
+
+    # the reference structure itself must score ~0 at a threshold below its floor
+    d = torch.cdist(ref, ref).masked_fill(excluded.unsqueeze(0), float("inf"))
+    floor = float(d.min())
+    assert float(steric_clash_error(sysc, ref, floor - 0.05, excluded)) == pytest.approx(0.0, abs=1e-8)
+
+    # collapsing two distant atoms onto each other must be penalized
+    clashed = ref.clone()
+    far = int(torch.cdist(ref, ref).masked_fill(excluded.unsqueeze(0), -1.0).argmax()) % sysc.num_atoms
+    clashed[0, far] = clashed[0, 0]
+    assert float(steric_clash_error(sysc, clashed, floor + 0.5, excluded)) > 0.0
+
+
+@pytest.mark.unit
+def test_clash_exclusion_covers_bonded_and_angle_pairs(system):
+    """1-2 and 1-3 pairs are legitimately close and must never be penalized."""
+    from md_operator.evaluation import infer_bonds
+    from md_operator.training.loss import _clash_exclusion
+
+    sysc = infer_bonds(system, max_dist=3.0, in_place=False)
+    b = sysc.bonds[0]
+    ex1 = _clash_exclusion(sysc, 1)
+    ex2 = _clash_exclusion(sysc, 2)
+    assert bool(ex1[b[:, 0], b[:, 1]].all()), "bonded pairs must be excluded"
+    assert ex2.sum() > ex1.sum(), "separation 2 must exclude strictly more"
+    # a 1-3 pair: two atoms sharing a bonded neighbour
+    i, j = int(b[0, 0]), int(b[0, 1])
+    third = [int(x) for x in b[(b[:, 0] == j) & (b[:, 1] != i)][:, 1]]
+    if third:
+        assert bool(ex2[i, third[0]]), "1-3 pairs must be excluded at separation 2"
+
+
+@pytest.mark.unit
+def test_clash_term_enters_the_loss_and_is_reported(config, source):
+    model = MDPropagator(config)
+    loss_fn = OperatorFlowLoss(config, LossConfig(clash_weight=1.0, clash_distance_A=4.0))
+    loss, metrics = loss_fn(model, _batch(source, n=2))
+    assert "loss_clash" in metrics and metrics["loss_clash"] > 0
+    loss.backward()
+    assert model.atom_encoder.state_linear.weight.grad is not None
