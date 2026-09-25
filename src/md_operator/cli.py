@@ -1,0 +1,229 @@
+"""Command line: ``md-operator {train,rollout,info}``.
+
+A thin shell over the Python API -- it parses a YAML file into the same
+dataclasses the library already takes, and does nothing the API cannot. Anything
+that needs real logic belongs in the library, where it can be tested.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+__all__ = ["main"]
+
+
+def _load_yaml(path: str | Path) -> dict:
+    try:
+        import yaml
+    except ImportError as exc:  # pragma: no cover - environment dependent
+        raise ImportError("the CLI needs pyyaml: pip install 'md-operator[cli]'") from exc
+    with open(path, encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
+
+
+def _build_sources(entries: list[dict]):
+    """Turn a ``data:`` / ``val_data:`` block into :class:`TrajectorySource` objects.
+
+    ``frame_start`` / ``frame_end`` slice the trajectory, which is how a single
+    long simulation is split for validation: a contiguous block of *time* the
+    model never trained on. Splitting one trajectory by random frames instead
+    would leak, since a held-out frame sits a few picoseconds from a trained
+    neighbour and is not an independent sample of anything.
+    """
+    import numpy as np
+
+    from .data.features import from_pdb
+    from .data.trajectory import TrajectorySource, load_coordinates
+
+    sources = []
+    for entry in entries:
+        system, _ = from_pdb(entry["topology"], heavy_only=entry.get("heavy_only", True))
+        coords = load_coordinates(
+            entry["trajectory"],
+            topology=entry.get("topology"),
+            stride=int(entry.get("stride", 1)),
+        )
+        start, end = entry.get("frame_start"), entry.get("frame_end")
+        if start is not None or end is not None:
+            coords = coords[start:end]
+        if entry.get("heavy_only", True) and coords.shape[1] != system.num_atoms:
+            raise ValueError(
+                f"{entry['trajectory']} has {coords.shape[1]} atoms but the heavy-atom selection of "
+                f"{entry['topology']} has {system.num_atoms}; set heavy_only: false or pre-slice the trajectory"
+            )
+        sources.append(
+            TrajectorySource(
+                coords=np.asarray(coords, dtype=np.float32),
+                system=system,
+                frame_interval_ps=float(entry["frame_interval_ps"]) * int(entry.get("stride", 1)),
+                temperature_k=float(entry.get("temperature_k", 300.0)),
+                name=entry.get("name", Path(entry["trajectory"]).stem),
+            )
+        )
+    return sources
+
+
+def _build_mdcath_sources(spec: dict):
+    """Turn an ``mdcath:`` block into ``(train_sources, val_sources)``.
+
+    The split is by *domain*, not by frame: holding out frames of a domain the
+    model has already seen measures interpolation within one free-energy
+    landscape, which is not the question. Held-out domains measure whether the
+    operator transfers to a fold it has never propagated.
+    """
+    from .data.mdcath import MDCATH_TEMPERATURES, load_domains, select_domains
+
+    cache_dir = spec["cache_dir"]
+    domains_file = spec.get("domains_file")
+    if domains_file:
+        domains = [d.strip() for d in Path(domains_file).read_text(encoding="utf-8").split() if d.strip()]
+    else:
+        domains = select_domains(
+            cache_dir,
+            mdcath_dir=spec["mdcath_dir"],
+            n=int(spec.get("n_domains", 100)),
+            min_residues=int(spec.get("min_residues", 40)),
+            max_residues=int(spec.get("max_residues", 100)),
+            min_matched=float(spec.get("min_matched", 0.98)),
+            seed=int(spec.get("seed", 0)),
+        )
+
+    n_val = int(spec.get("val_domains", 0))
+    val_domains, train_domains = domains[:n_val], domains[n_val:]
+    common = dict(
+        cache_dir=cache_dir,
+        mdcath_dir=spec["mdcath_dir"],
+        temperatures=tuple(spec.get("temperatures", MDCATH_TEMPERATURES)),
+        replicas=tuple(spec.get("replicas", (0,))),
+        with_bonds=bool(spec.get("with_bonds", False)),
+    )
+    train = load_domains(train_domains, **common)
+    val = load_domains(val_domains, **common) if val_domains else []
+    print(f"[md-operator] {len(train_domains)} train / {len(val_domains)} val domains")
+    return train, val
+
+
+def cmd_train(args: argparse.Namespace) -> int:
+    """Build the dataset and model from a YAML spec and run the trainer."""
+    from .config import MDOperatorConfig
+    from .data.trajectory import WindowDataset
+    from .model import MDPropagator, load_pretrained_denoiser
+    from .training import LossConfig, TrainConfig, Trainer
+
+    spec = _load_yaml(args.config)
+    model_cfg = MDOperatorConfig.from_dict(spec.get("model", {}))
+    loss_cfg = LossConfig(**spec.get("loss", {}))
+    train_cfg = TrainConfig(**{**spec.get("train", {}), "loss": loss_cfg})
+    if args.out_dir:
+        train_cfg.out_dir = args.out_dir
+
+    window = spec.get("window", {})
+    if "mdcath" in spec:
+        sources, val_sources = _build_mdcath_sources(spec["mdcath"])
+    else:
+        sources = _build_sources(spec["data"])
+        val_sources = _build_sources(spec["val_data"]) if spec.get("val_data") else []
+    dataset = WindowDataset(sources, history_len=model_cfg.history_len, **window)
+    val_dataset = (
+        WindowDataset(val_sources, history_len=model_cfg.history_len, seed=1234, **window) if val_sources else None
+    )
+
+    model = MDPropagator(model_cfg)
+    pretrained = args.pretrained or spec.get("pretrained")
+    if pretrained:
+        load_pretrained_denoiser(model, pretrained)
+
+    print(f"[md-operator] {model.num_parameters() / 1e6:.1f}M parameters, {len(dataset)} windows/epoch")
+    summary = Trainer(model, dataset, train_cfg, val_dataset=val_dataset).train()
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+def cmd_rollout(args: argparse.Namespace) -> int:
+    """Generate a trajectory from a checkpoint and write it as ``[B, T, A, 3]`` .npy."""
+    import numpy as np
+    import torch
+
+    from .data.features import from_pdb
+    from .model import FlowOperator
+    from .rollout import rollout, seed_history
+    from .training import Trainer
+
+    model = Trainer.load_model(args.checkpoint, device=args.device)
+    system, _ = from_pdb(args.topology)
+    system = system.to(args.device)
+    if args.replicas > 1:
+        system = system.expand(args.replicas)
+
+    history = seed_history(system.reference_xyz, model.config.history_len)
+    result = rollout(
+        FlowOperator(model),
+        system,
+        history,
+        n_steps=args.steps,
+        lag_ps=args.lag_ps,
+        temperature_k=args.temperature_k,
+        steps=args.ode_steps,
+        sampler=args.sampler,
+        generator=torch.Generator(device=args.device).manual_seed(args.seed),
+    )
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.save(out, result.frames.cpu().numpy())
+    print(f"[md-operator] wrote {tuple(result.frames.shape)} to {out}")
+    if result.bond_drift is not None:
+        print(
+            f"  bond drift  first {float(result.bond_drift[:, 0].mean()):.3f} A, "
+            f"last {float(result.bond_drift[:, -1].mean()):.3f} A"
+        )
+    print(f"  step displacement  mean {float(result.step_displacement.mean()):.3f} A")
+    return 0
+
+
+def cmd_info(args: argparse.Namespace) -> int:
+    """Print a checkpoint's training step and model config."""
+    import torch
+
+    blob = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+    print(json.dumps({"step": blob.get("step"), "model_config": blob.get("model_config")}, indent=2))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Parse arguments and dispatch to a subcommand. Returns a process exit code."""
+    parser = argparse.ArgumentParser(prog="md-operator", description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_train = sub.add_parser("train", help="train a propagator from a YAML config")
+    p_train.add_argument("config")
+    p_train.add_argument("--out-dir", default=None)
+    p_train.add_argument("--pretrained", default=None, help="ESMFold2 denoiser checkpoint to warm start from")
+    p_train.set_defaults(func=cmd_train)
+
+    p_roll = sub.add_parser("rollout", help="generate a trajectory from a checkpoint")
+    p_roll.add_argument("checkpoint")
+    p_roll.add_argument("--topology", required=True, help="PDB defining the system and the starting structure")
+    p_roll.add_argument("--out", default="rollout.npy")
+    p_roll.add_argument("--steps", type=int, default=100)
+    p_roll.add_argument("--lag-ps", type=float, default=100.0)
+    p_roll.add_argument("--temperature-k", type=float, default=None)
+    p_roll.add_argument("--replicas", type=int, default=1)
+    p_roll.add_argument("--ode-steps", type=int, default=32)
+    p_roll.add_argument("--sampler", choices=["euler", "heun"], default="heun")
+    p_roll.add_argument("--device", default="cuda")
+    p_roll.add_argument("--seed", type=int, default=0)
+    p_roll.set_defaults(func=cmd_rollout)
+
+    p_info = sub.add_parser("info", help="print a checkpoint's config")
+    p_info.add_argument("checkpoint")
+    p_info.set_defaults(func=cmd_info)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

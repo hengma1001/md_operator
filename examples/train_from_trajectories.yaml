@@ -1,0 +1,72 @@
+# Train an MD operator on a set of trajectories.
+#
+#   md-operator train examples/train_from_trajectories.yaml
+#
+# Every block maps one-to-one onto a dataclass in the library:
+#   model  -> md_operator.config.MDOperatorConfig
+#   window -> md_operator.data.trajectory.WindowDataset
+#   loss   -> md_operator.training.LossConfig
+#   train  -> md_operator.training.TrainConfig
+
+# Warm start from ESMFold2's pretrained diffusion denoiser. All 345 of its
+# tensors load; only the dynamics heads start fresh, so the model begins as the
+# pretrained structure denoiser and learns the dynamics from there. Drop this
+# line to train from scratch.
+pretrained: /path/to/esmfold2_denoiser.pt
+
+data:
+  - name: 1abcA00_320K
+    topology: /path/to/1abcA00.pdb
+    trajectory: /path/to/1abcA00_320K.xtc
+    frame_interval_ps: 10.0
+    temperature_k: 320.0
+    stride: 1
+    heavy_only: true
+  - name: 1abcA00_450K
+    topology: /path/to/1abcA00.pdb
+    trajectory: /path/to/1abcA00_450K.xtc
+    frame_interval_ps: 10.0
+    temperature_k: 450.0
+
+model:
+  target: displacement
+  # Angstrom scale of a displacement at the typical lag. Set it from the data:
+  # the trainer prints `target_scale_A`, and this should be within ~2x of it.
+  sigma_data: 1.0
+  history_len: 2
+  lag_conditioning: true
+  lag_ref_ps: 100.0
+  temperature_conditioning: true
+  temperature_ref_k: 320.0
+  self_conditioning: true
+  # Leave off when an ESMFold2 conditioning cache supplies s_inputs/z_trunk.
+  learned_topology_conditioning: true
+
+window:
+  # Lags from 1 to 100 frames -- one to three orders of magnitude of time,
+  # sampled log-uniformly so no decade is starved.
+  lag_frames_min: 1
+  lag_frames_max: 100
+  lag_sampling: loguniform
+  history_spacing: lag
+
+loss:
+  weighting: edm
+  self_cond_prob: 0.5
+  # Cheap insurance against stretched bonds accumulating over a long rollout.
+  bond_weight: 0.05
+  # Costs several extra ODE solves per batch; turn on only once the flow loss
+  # has plateaued and long-lag steps look under-mobile.
+  semigroup_weight: 0.0
+
+train:
+  steps: 200000
+  batch_size: 8
+  lr: 1.0e-4
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 1000
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  val_every: 2000
+  ckpt_every: 5000
+  out_dir: runs/md_operator

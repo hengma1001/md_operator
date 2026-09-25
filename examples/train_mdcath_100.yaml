@@ -1,0 +1,87 @@
+# Train an MD operator on 100 mdCATH domains, warm-started from a flow-matching
+# finetuned ESMFold2 denoiser.
+#
+#   md-operator train examples/train_mdcath_100.yaml
+#
+# What this run is and is not: mdCATH writes one frame per nanosecond, so the
+# shortest available lag is 1 ns and what gets learned is a *coarse-grained*
+# propagator over the 1-100 ns band. Bond vibration and sidechain rotation are
+# long decorrelated at that spacing; the history's velocity channel therefore
+# carries much less information than it would at picosecond resolution.
+
+# All 350 tensors of this checkpoint load, including the native flow-time head
+# (its names are translated on the way in). Only state_linear and the lag and
+# temperature heads start fresh, and all three are zero-initialized.
+pretrained: /homes/heng.ma/Research/pkgs/mol_ensemble_gen/runs/finetune_v5_flow/checkpoint.pt
+
+mdcath:
+  cache_dir: /homes/heng.ma/Research/pkgs/mol_ensemble_gen/cache/featurized
+  mdcath_dir: /nfs/lambda_stor_01/homes/heng.ma/dataset/mdcath
+  n_domains: 100
+  # Bounds the O(L^2 c_z) pair tensor, which is the only superlinear cost.
+  min_residues: 40
+  max_residues: 100
+  min_matched: 0.98
+  seed: 0
+  # Held out by *domain*: a held-out frame of a seen domain only measures
+  # interpolation inside one landscape, which is not the question being asked.
+  val_domains: 10
+  temperatures: [320, 348, 379, 413, 450]
+  replicas: [0]
+
+model:
+  target: displacement
+  # Measured on this domain set, superposed heavy-atom RMS displacement:
+  #   by lag   1 ns 3.3 A (median) -> 100 ns 8.6 A
+  #   by temp  320 K 2.5 A -> 450 K 12.7 A   (these small domains unfold hot)
+  # Temperature dominates lag, which is exactly what the temperature head is
+  # for. 4 A is the pooled median and sets the noise band for everything.
+  sigma_data: 4.0
+  history_len: 2
+  lag_conditioning: true
+  lag_ref_ps: 10000.0          # 10 ns, the geometric-mean lag
+  temperature_conditioning: true
+  temperature_ref_k: 320.0
+  temperature_scale_k: 100.0
+  self_conditioning: true
+  superpose_window: true
+  # The cache supplies a real ESMFold2 trunk forward, so the in-package fallback
+  # encoder is not needed.
+  learned_topology_conditioning: false
+  state_position_scale: 16.0
+  state_velocity_scale: 4.0
+
+window:
+  # 1 to 100 frames == 1 to 100 ns. The window spans history_len * lag_max = 200
+  # frames, against ~440 available, so the widest lag still has 240 start points.
+  lag_frames_min: 1
+  lag_frames_max: 100
+  lag_sampling: loguniform
+  history_spacing: lag
+  # mdCATH replicas run from ~130 to ~450 frames; drop the few that cannot hold
+  # the widest window rather than aborting the run over them.
+  drop_short: true
+
+loss:
+  weighting: edm
+  self_cond_prob: 0.5
+  bond_weight: 0.0
+  semigroup_weight: 0.0
+
+train:
+  steps: 3000
+  batch_size: 8
+  lr: 5.0e-5
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 100
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  num_workers: 4
+  log_every: 25
+  val_every: 500
+  val_batches: 10
+  ckpt_every: 1000
+  out_dir: runs/mdcath100
+  seed: 0
+  device: cuda
