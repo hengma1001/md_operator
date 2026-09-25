@@ -1,0 +1,237 @@
+"""Score a propagator trained on a single folding trajectory (DESRES 1FME / BBA).
+
+Same metrics as `eval_mdcath.py` -- they are system-agnostic -- minus the
+temperature sweep, which does not exist for a single-temperature simulation,
+plus :func:`conformational_coverage`, which does not mean anything on a 450 ns
+mdCATH replica but does on 223 microseconds of reversible folding.
+
+    python examples/eval_bba.py runs/bba_1fme/final.pt
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+
+import numpy as np
+import torch
+
+from md_operator.data.features import from_pdb
+from md_operator.data.trajectory import TrajectorySource
+from md_operator.evaluation import (
+    Sampler,
+    bonded_geometry,
+    conformational_coverage,
+    per_atom_mobility,
+    rollout_stability,
+    step_size_response,
+    steric_clashes,
+)
+from md_operator.training import Trainer
+
+PDB = "/nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/1FME-0/1FME-0-protein/1FME-0.pdb"
+#: The *experimental* structure (PDB 1FME, FSD-EY), not the DCD's reduced
+#: structure file -- that one is an arbitrary simulation frame, and scoring
+#: against it reports a fold RMSD that never drops below 3.8 A anywhere in
+#: 223 us, which is a measurement of the wrong thing rather than a finding.
+NATIVE_PDB = "/nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/1FME-0/1FME.pdb"
+TRAJ = "data/1FME-0_heavy.npy"
+#: BBA is marginally stable at 325 K: 4.0% of frames sit below this C-alpha
+#: RMSD, and the held-out tail is close to that at 2.9%.
+FOLDED_THRESHOLD_A = 2.5
+#: the held-out tail, matching examples/train_bba_1fme.yaml
+VAL_START = 1_003_000
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("checkpoint")
+    parser.add_argument("--pdb", default=PDB)
+    parser.add_argument("--native-pdb", default=NATIVE_PDB)
+    parser.add_argument("--traj", default=TRAJ)
+    parser.add_argument("--val-start", type=int, default=VAL_START)
+    parser.add_argument("--lags", default="1,5,25,125,625", help="in frames; 200 ps each")
+    parser.add_argument("--samples", type=int, default=16)
+    parser.add_argument("--ode-steps", type=int, default=32)
+    parser.add_argument("--rollout-steps", type=int, default=50)
+    parser.add_argument("--rollout-lag", type=int, default=25, help="frames; 25 = 5 ns")
+    parser.add_argument("--coverage-steps", type=int, default=200)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--out", default=None)
+    parser.add_argument("--baseline", default=None, help="a previous --out JSON to compare against")
+    parser.add_argument(
+        "--guidance-strength", type=float, default=0.0, help="sampling-time steric guidance; 0 disables it"
+    )
+    parser.add_argument("--guidance-steps", type=int, default=6)
+    args = parser.parse_args()
+
+    lags = [int(v) for v in args.lags.split(",")]
+    dt = 200.0
+
+    import mdtraj as md
+
+    system, _ = from_pdb(args.pdb)
+    coords = np.load(args.traj, mmap_mode="r")[args.val_start :]
+    source = TrajectorySource(coords, system, frame_interval_ps=dt, temperature_k=325.0, name="1FME-0_val")
+    system = system.to(args.device)
+
+    # C-alpha, matched by residue order, is the unambiguous way to compare an
+    # experimental structure against a force-field topology.
+    topology = md.load(args.pdb).topology
+    heavy = topology.select("not element H")
+    ca_global = set(topology.select("name CA").tolist())
+    ca_subset = torch.tensor([i for i, a in enumerate(heavy) if int(a) in ca_global], dtype=torch.long)
+    native_md = md.load(args.native_pdb)
+    native = torch.from_numpy(
+        np.array(native_md.atom_slice(native_md.topology.select("name CA")).xyz[0] * 10.0, dtype=np.float32)
+    ).unsqueeze(0)
+    if native.shape[1] != ca_subset.numel():
+        raise SystemExit(f"native has {native.shape[1]} CA but the topology has {ca_subset.numel()}")
+
+    model = Trainer.load_model(args.checkpoint, device=args.device)
+    guidance = dict(strength=args.guidance_strength, steps=args.guidance_steps) if args.guidance_strength > 0 else None
+    sampler = Sampler(
+        model, device=args.device, n_samples=args.samples, ode_steps=args.ode_steps, guidance_spec=guidance
+    )
+    if guidance:
+        print(f"steric guidance : strength {args.guidance_strength}, {args.guidance_steps} steps")
+
+    print(f"checkpoint : {args.checkpoint}")
+    print(f"held out   : frames {args.val_start}.. ({source.num_frames} frames, {source.num_frames * dt / 1e6:.1f} us)")
+    print(f"lags       : {[f'{v * dt / 1000:g} ns' for v in lags]}\n")
+
+    steps = step_size_response(sampler, system, source, lags=lags, n_starts=8)
+    print("=== 1. step size vs lag ===")
+    print(f"{'lag (ns)':>9} {'MD (A)':>9} {'model (A)':>10} {'ratio':>7}")
+    for row in steps:
+        print(
+            f"{row['lag_ns'] * dt / 1000:>9g} {row['md_step_A']:>9.2f} "
+            f"{row['model_step_A']:>10.2f} {row['ratio']:>7.2f}"
+        )
+    md_resp = steps[-1]["md_step_A"] / steps[0]["md_step_A"]
+    mo_resp = steps[-1]["model_step_A"] / steps[0]["model_step_A"]
+    print(
+        f"\n  lag response: MD x{md_resp:.2f}   model x{mo_resp:.2f}"
+        f"   ({100 * (mo_resp - 1) / (md_resp - 1):.0f}% of required)"
+    )
+
+    chem = bonded_geometry(sampler, system, source, lag=args.rollout_lag)
+    print("\n=== 2. chemistry: RMS bond deviation ===")
+    print(
+        f"  MD {chem['md_bond_rms_A']:.3f} A   model {chem['model_bond_rms_A']:.3f} A"
+        f"   isotropic control {chem['isotropic_bond_rms_A']:.3f} A"
+    )
+
+    clash = steric_clashes(sampler, system, source, lag=args.rollout_lag, n_starts=5)
+    print("\n=== 2b. steric clashes: closest non-bonded heavy-atom pair ===")
+    print(
+        f"  MD    {clash['md_worst_contact_A']:.2f} A   clashing frames " f"{100 * clash['md_clashing_fraction']:.0f}%"
+    )
+    print(
+        f"  model {clash['model_worst_contact_A']:.2f} A   clashing frames "
+        f"{100 * clash['model_clashing_fraction']:.0f}%"
+    )
+
+    mob = per_atom_mobility(sampler, system, source, lag=args.rollout_lag)
+    print("\n=== 3. per-atom mobility ===")
+    print(
+        f"  pearson {mob['mobility_pearson']:.3f}   spearman {mob['mobility_spearman']:.3f}"
+        f"   (spread MD {mob['md_mobility_spread']:.2f} vs model {mob['model_mobility_spread']:.2f})"
+    )
+
+    roll = rollout_stability(sampler, system, source, lag=args.rollout_lag, n_steps=args.rollout_steps)
+    print(f"\n=== 4. rollout: {args.rollout_steps} steps x {args.rollout_lag * dt / 1000:g} ns ===")
+    print(f"  bond RMS  {roll['bond_rms_first_A']:.3f} -> {roll['bond_rms_last_A']:.3f} A")
+    print(
+        f"  RMSD      {roll['rmsd_first_A']:.2f} -> {roll['rmsd_last_A']:.2f} A"
+        f"   (MD over the same {args.rollout_steps * args.rollout_lag * dt / 1000:g} ns:"
+        f" {roll['md_rmsd_over_same_time_A']:.2f} A)"
+    )
+
+    cov = conformational_coverage(
+        sampler,
+        system,
+        source,
+        native=native,
+        subset=ca_subset,
+        folded_threshold_A=FOLDED_THRESHOLD_A,
+        lag=args.rollout_lag,
+        n_steps=args.coverage_steps,
+    )
+    print(
+        f"\n=== 5. conformational coverage: CA-RMSD to native (< {FOLDED_THRESHOLD_A} A = folded),"
+        f" {args.coverage_steps} steps x 8 replicas ==="
+    )
+    print(
+        f"  MD     mean {cov['md_rmsd_mean_A']:.2f} +- {cov['md_rmsd_std_A']:.2f} A"
+        f"   [p1 {cov['md_rmsd_p1_A']:.2f}, p99 {cov['md_rmsd_p99_A']:.2f}]"
+        f"   folded {100 * cov['md_folded_fraction']:.0f}%"
+    )
+    print(
+        f"  model  mean {cov['model_rmsd_mean_A']:.2f} +- {cov['model_rmsd_std_A']:.2f} A"
+        f"   max {cov['model_rmsd_max_A']:.2f}"
+        f"   folded {100 * cov['model_folded_fraction']:.0f}%"
+    )
+    print(f"  fraction of rollout frames inside MD's p1-p99 band: {100 * cov['overlap_fraction']:.0f}%")
+
+    if args.baseline:
+        with open(args.baseline, encoding="utf-8") as fh:
+            base = json.load(fh)
+        b_steps = base["steps"]
+        b_resp = b_steps[-1]["model_step_A"] / b_steps[0]["model_step_A"]
+        print("\n=== vs baseline ===")
+        print(f"  baseline: {args.baseline}")
+        print(f"\n  {'metric':<36} {'baseline':>10} {'this run':>10} {'target':>10}")
+        rows = [
+            ("lag response (x)", b_resp, mo_resp, md_resp),
+            ("bond RMS (A)", base["chemistry"]["model_bond_rms_A"], chem["model_bond_rms_A"], chem["md_bond_rms_A"]),
+            ("mobility pearson", base["mobility"]["mobility_pearson"], mob["mobility_pearson"], 1.0),
+            (
+                "mobility spread",
+                base["mobility"]["model_mobility_spread"],
+                mob["model_mobility_spread"],
+                mob["md_mobility_spread"],
+            ),
+            (
+                "rollout bond RMS, last (A)",
+                base["rollout"]["bond_rms_last_A"],
+                roll["bond_rms_last_A"],
+                chem["md_bond_rms_A"],
+            ),
+            (
+                "rollout RMSD, last (A)",
+                base["rollout"]["rmsd_last_A"],
+                roll["rmsd_last_A"],
+                roll["md_rmsd_over_same_time_A"],
+            ),
+            (
+                "coverage: CA-RMSD mean (A)",
+                base["coverage"]["model_rmsd_mean_A"],
+                cov["model_rmsd_mean_A"],
+                cov["md_rmsd_mean_A"],
+            ),
+            ("coverage: inside MD band", base["coverage"]["overlap_fraction"], cov["overlap_fraction"], 1.0),
+            (
+                "coverage: folded fraction",
+                base["coverage"]["model_folded_fraction"],
+                cov["model_folded_fraction"],
+                cov["md_folded_fraction"],
+            ),
+        ]
+        for label, vb, vn, tgt in rows:
+            print(f"  {label:<36} {vb:>10.3f} {vn:>10.3f} {tgt:>10.3f}")
+        print(
+            "\n  Loss values are NOT comparable across weightings -- changing lambda rescales"
+            "\n  the objective. Only these sample-level metrics are."
+        )
+
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(
+                {"steps": steps, "chemistry": chem, "mobility": mob, "rollout": roll, "coverage": cov}, fh, indent=2
+            )
+        print(f"\nwrote {args.out}")
+
+
+if __name__ == "__main__":
+    main()
