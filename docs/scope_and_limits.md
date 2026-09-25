@@ -116,12 +116,19 @@ removes every physically impossible frame, at no cost to the dynamics metrics.
 Point 1 stands, and is a property of the model class rather than of this
 implementation.
 
-So the realistic path to a correct ensemble is guidance rather than
-accept/reject: extend it from the hand-built steric term to real force-field
-gradients, which OpenMM supplies directly as forces and which would cover the
-bond and angle terms that now dominate the residual gap. That biases sampling
-toward low energy without claiming exactness -- which is what is available here,
-and worth being clear about.
+The realistic path is therefore guidance and refinement rather than
+accept/reject. Both halves now exist: a steric term during sampling
+(:mod:`md_operator.guidance`) and a restrained force-field minimization
+afterwards (:mod:`md_operator.forcefield`). Together they take a generated BBA
+structure from +97,800 kJ/mol to -6,648, against -6,834 for a real MD frame put
+through the same refinement -- a residual of ~190 kJ/mol, with the conformation
+moved less than half an Angstrom.
+
+That fixes the *structures*. It does not make the sampled *ensemble* correct:
+biasing toward low energy is not the same as targeting Boltzmann, and the
+exactness that would require is still blocked by point 1 above. The honest
+summary is that local physical validity is solved and thermodynamic correctness
+is not.
 
 A weaker alternative is force guidance during generation, which biases samples
 toward low energy without an accept/reject step; there is active work in this

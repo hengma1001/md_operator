@@ -40,6 +40,12 @@ traj = [
 cli = [
     "pyyaml>=6.0",
 ]
+# Real force-field energies and refinement of generated structures
+# (md_operator.forcefield). Imported lazily; nothing else needs it.
+forcefield = [
+    "openmm>=8.0",
+    "pdbfixer>=1.9",
+]
 test = [
     # bandit < 1.8 pulls its version from pbr, which it no longer declares, and
     # pylint < 3.0 ships astroid < 3.0, which cannot parse Python 3.12's PEP 695
@@ -64,7 +70,7 @@ test = [
     "shellcheck-py>=0.9"
 ]
 all = [
-    "md-operator[traj,cli,test]"
+    "md-operator[traj,cli,forcefield,test]"
 ]
 
 # --- CUDA build pin -------------------------------------------------------

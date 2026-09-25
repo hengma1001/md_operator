@@ -311,11 +311,32 @@ coverage 93.6% to 93.3%.
 Turn it on with `--guidance-strength 0.05` in `examples/eval_bba.py`, or pass
 `guidance_spec=` to `propagate`/`rollout`.
 
-What remains is no longer sterics. Decomposed after guidance, the gap to MD is
-bonds +6,123 and angles +2,696 against nonbonded +2,338 -- so the next step is
-to guide on a real force field (OpenMM gives the gradient directly as forces),
-which covers every term at once with the right relative weights, rather than
-hand-building bond and angle terms.
+What remained after guidance was no longer sterics: bonds +6,123 and angles
++2,696 against nonbonded +2,338. Those are stiff, local degrees of freedom, so
+rather than hand-build bond and angle terms
+[`md_operator.forcefield`](src/md_operator/forcefield.py) hands the job to the
+force field itself -- hydrogens rebuilt per structure, heavy atoms harmonically
+restrained to where the model put them, a short minimization:
+
+| frames | before | after | moved | unrecoverable |
+| --- | --- | --- | --- | --- |
+| MD | -5,674 | -6,834 | 0.20 A | 0/12 |
+| model, unguided | +16,111 | -6,633 | 0.40 A | **2/12** |
+| model, guided | +5,981 | **-6,648** | 0.43 A | **0/12** |
+
+Refined model structures land within ~190 kJ/mol of refined MD, having moved
+less than half an Angstrom, and every force term matches (bonds ~90, angles
+~180, torsions ~1,220). So the generated conformations are sound; what they
+carried was local strain, and it is removable.
+
+The control matters for reading this. Refinement is the workhorse -- it rescues
+unguided frames nearly as well. Guidance's contribution is **robustness**: one
+unguided frame in six is too broken for the minimizer to recover, against none
+when guided. Use both.
+
+Refinement costs seconds per frame, so it is a post-generation step
+(`refine_frames`), not something to run inside the sampling loop. It needs
+`pip install 'md-operator[forcefield]'`.
 
 This is guidance, not a Metropolis correction: it biases sampling toward low
 energy with no claim to target Boltzmann exactly. That remains out of reach for
@@ -381,10 +402,11 @@ so it should never have been the only thing being watched.
 
 ## Limitations
 
-- **The structures are not force-field-valid.** Model frames sit ~1e5 kJ/mol
-  above MD frames, 93% of it steric clashes, with non-bonded atoms at 1.4 A.
-  This is the binding problem, and it makes any energy-based correction moot
-  until it is fixed. Check it with `steric_clashes`, not `bonded_geometry`.
+- **Raw samples are not force-field-valid** -- ~1e5 kJ/mol above MD, 93% of it
+  steric clashes. Sampling-time guidance plus force-field refinement closes
+  that to ~190 kJ/mol, but both are post-hoc: the model itself still emits
+  locally strained structures, and `steric_clashes` rather than
+  `bonded_geometry` is what reveals it.
 - **Nothing pins the stationary distribution.** No discrepancy is *demonstrated*
   at current sampling (1.8 sigma on the folded fraction), but nothing in the
   objective guarantees one would not appear with better statistics. Check this with
