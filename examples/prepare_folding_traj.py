@@ -38,9 +38,15 @@ def main() -> None:
 
     import mdtraj as md
 
+    def _real(paths):
+        # DESRES archives carry macOS AppleDouble siblings (._name), which sort
+        # first and are binary; picking one up fails with a UnicodeDecodeError
+        # several steps later, where it is not obvious what happened.
+        return [p for p in paths if not Path(p).name.startswith("._")]
+
     traj_dir = Path(args.traj_dir)
-    pdb = Path(args.pdb) if args.pdb else next(iter(sorted(traj_dir.glob("*.pdb"))))
-    segments = sorted(glob.glob(str(traj_dir / args.pattern)))
+    pdb = Path(args.pdb) if args.pdb else Path(_real(sorted(traj_dir.glob("*.pdb")))[0])
+    segments = _real(sorted(glob.glob(str(traj_dir / args.pattern))))
     if not segments:
         raise SystemExit(f"no files matching {args.pattern} in {traj_dir}")
 

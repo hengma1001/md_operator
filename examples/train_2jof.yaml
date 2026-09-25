@@ -1,0 +1,97 @@
+# Train an MD operator on the DE Shaw Trp-cage K8A (2JOF, DESRES) folding trajectory.
+#
+#   python examples/prepare_folding_traj.py \
+#       /nfs/.../FoldingTraj/2JOF-0/2JOF-0-protein --out data/2JOF_heavy.npy
+#   md-operator train examples/train_2jof.yaml
+#
+# Trp-cage sits between BBA and Chignolin as a test bed: its folding free
+# energy is determined to +-1.08 kJ/mol over 209 us (tau_int 3204 ns, ~65
+# independent configurations, P(folded) = 0.18).
+#
+# NOTE: the simulated sequence is the K8A mutant (residue 8 is a genuine ALA in
+# the trajectory topology) while the deposited 2JOF is LYS at that position. The
+# native reference in data/natives is the deposited structure, so it differs by
+# one sidechain. All collective variables here are C-alpha based, which that
+# substitution does not touch -- but it would matter for any heavy-atom contact
+# analysis.
+
+pretrained: /homes/heng.ma/Research/pkgs/mol_ensemble_gen/runs/finetune_v5_flow/checkpoint.pt
+
+# 1.114M frames; the last 10% is held out as a contiguous block of time. A
+# random frame split would leak -- a held-out frame sits 200 ps from a trained
+# neighbour. Trp-cage folds and unfolds repeatedly, so the tail contains both
+# states.
+data:
+  - name: 2JOF_train
+    topology: /homes/heng.ma/Research/FoldingTraj/2JOF-0/2JOF-0-protein/2JOF-0.pdb
+    trajectory: data/2JOF_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 290.0
+    frame_end: 940000
+
+val_data:
+  - name: 2JOF_val
+    topology: /homes/heng.ma/Research/FoldingTraj/2JOF-0/2JOF-0-protein/2JOF-0.pdb
+    trajectory: data/2JOF_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 290.0
+    frame_start: 940000
+
+model:
+  target: displacement
+  # Measured on this trajectory: the superposed displacement at the
+  # log-uniform median lag (~10 ns) is ~4.0 A.
+  sigma_data: 4.0
+  history_len: 2
+  lag_conditioning: true
+  lag_ref_ps: 10000.0          # 10 ns, the geometric-mean lag
+  # A single temperature, so there is nothing to condition on -- and leaving it
+  # off is what makes this a clean test of the lag axis.
+  temperature_conditioning: false
+  self_conditioning: true
+  superpose_window: true
+  # No ESMFold2 conditioning cache exists for Trp-cage. It matters little here: for
+  # a single system s_inputs is a constant the model absorbs immediately, and
+  # the warm start's real value is the all-atom stereochemistry in the atom
+  # stack, which still applies.
+  learned_topology_conditioning: true
+  state_position_scale: 16.0
+  state_velocity_scale: 4.0
+
+window:
+  # 1 to 2500 frames == 0.2 ns to 500 ns, log-uniform over 3.4 decades. The
+  # widest window spans 2 * 2500 frames against 1.0M, so no shortage of starts.
+  lag_frames_min: 1
+  lag_frames_max: 2500
+  lag_sampling: loguniform
+  history_spacing: lag
+
+loss:
+  weighting: edm
+  # mdCATH run 2 established that -1.2 (ESMFold2's structure-prediction band)
+  # starves the conditioning: it put the median sigma at 21% of the data scale.
+  # 0.0 puts it at sigma_data.
+  p_mean: 0.0
+  self_cond_prob: 0.5
+  # The PDB supplies real connectivity (255 bonds, 1.427 A mean), so this needs
+  # no inferred bonds, unlike the mdCATH path.
+  bond_weight: 0.05
+  semigroup_weight: 0.0
+
+train:
+  steps: 20000
+  batch_size: 32
+  lr: 5.0e-5
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 300
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  num_workers: 4
+  log_every: 50
+  val_every: 2000
+  val_batches: 20
+  ckpt_every: 5000
+  out_dir: runs/2jof
+  seed: 0
+  device: cuda
