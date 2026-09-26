@@ -76,33 +76,37 @@ Iterating an approximate kernel converges to *its* fixed point, not to the
 Boltzmann distribution. Nothing in a flow-matching objective constrains the
 stationary measure, so there is no reason for the sampled ensemble to be right.
 
-Measured on BBA: no discrepancy is *demonstrated*, and the more carefully it is
-measured the clearer it becomes that this system cannot settle the question.
+Measured on **Chignolin**, chosen because it is the system where the question
+can actually be answered -- its folding free energy is determined to
++-0.76 kJ/mol over 107 us, three times tighter than BBA on a third of the
+trajectory:
 
-Along two collective variables, against how far MD disagrees with itself when
-split into blocks (:mod:`md_operator.thermodynamics`):
+| | MD | emulator |
+| --- | --- | --- |
+| P(folded), Q > 0.5 | 0.7885 | 0.7818 |
+| folding free energy | -3.72 +- 0.76 kJ/mol | -3.61 +- 0.66 kJ/mol |
+| radius of gyration | | JS 0.1x the MD-self noise floor |
+| native contacts Q | | JS 0.0x the floor |
 
-| | JS(model, MD) | JS(MD, MD) median / worst | verdict |
-| --- | --- | --- | --- |
-| radius of gyration | 0.0094 | 0.0172 / 0.0729 | 0.1x the floor |
-| native contacts Q | 0.0168 | 0.0455 / 0.0679 | 0.2x the floor |
+**A difference of +0.11 +- 1.01 kJ/mol: 0.1 sigma, 0.04 kT.** This is a
+measurement rather than a shrug -- the same experiment would have resolved
+BBA's apparent +3.1 kJ/mol at roughly 4 sigma. The 2 sigma bound is that the
+emulator's folding free energy is correct to within about 2 kJ/mol, under
+1 kT.
 
-And on the quantity that actually matters, the folding free energy:
-MD 5.72 +- 2.12 kJ/mol against the model's 8.83 +- 1.73, a difference of
-**+3.1 +- 2.7 kJ/mol (1.1 sigma, +1.2 kT)**, stable across contact thresholds.
+So for this system the learned kernel's fixed point does coincide with the
+Boltzmann distribution, to the resolution available. That is an empirical
+result on one small two-state folder, not a guarantee: nothing in the objective
+constrains the stationary measure, and Chignolin is the easiest case -- 10
+residues, one dominant folded basin, 79% folded.
 
-The reason to trust that verdict over the earlier ones is what happens to the
-naive statistic. Counting frames below an RMSD cutoff gave 10.0% for the model
-on one rollout and **0.8% on another** -- same model, same seed, different
-length -- against MD's 4.4%, because the per-replica spread runs from 0% to 25%.
-The folded population of this system is not determined at any sampling either
-side can afford. Both the "over-folded" and "under-folded" readings earlier in
-this project's history were noise.
-
-The two criteria are at least mutually consistent: among frames below 2.5 A
-RMSD, the median native-contact fraction is 1.000 for the model exactly as for
-MD, so the structures that are close really are folded. The disagreement was
-never structural, only statistical.
+Earlier measurements on BBA are superseded. Its folded population swung between
+10.0% and 0.8% across rollouts of the same model, against MD's 4.4%, because the
+per-replica spread runs 0-25%; both the "over-folded" and "under-folded"
+readings in this project's history were noise. The two folding criteria there
+were at least mutually consistent -- among frames below 2.5 A RMSD the median
+native-contact fraction was 1.000 for the model exactly as for MD -- so the
+disagreement was statistical, never structural.
 
 That is an absence of evidence rather than evidence of absence: nothing in the
 objective pins the stationary measure, and better statistics could still expose

@@ -375,7 +375,36 @@ The mean CA-RMSD does differ (5.95 A against 7.08 A) and is a better-determined
 statistic than a tail fraction, but it is not error-barred here and the chain
 was still drifting outward when the run ended.
 
-### A bug worth recording
+## Chignolin: where the ensemble can be checked
+
+BBA cannot settle whether the sampled ensemble is right -- its folding free
+energy carries +-2.29 kJ/mol over 223 us. Chignolin determines the same quantity
+to +-0.76 kJ/mol on a third of the trajectory, so `examples/train_cln025.yaml`
+is the run to judge thermodynamics by. 20k steps, 39 minutes on one H100.
+
+| | MD | emulator |
+| --- | --- | --- |
+| folding free energy | -3.72 +- 0.76 kJ/mol | -3.61 +- 0.66 kJ/mol |
+| P(folded) | 0.789 | 0.782 |
+| Rg / Q distributions | | 0.1x / 0.0x the MD-self noise floor |
+| per-atom mobility | | pearson 0.946 |
+| coverage inside MD's band | | 98% |
+
+**The folding free energy agrees to +0.11 +- 1.01 kJ/mol -- 0.1 sigma.** The
+same experiment would have caught BBA's apparent +3.1 kJ/mol at about 4 sigma,
+so this is a bound rather than an absence of evidence: the ensemble is correct
+to within roughly 1 kT.
+
+Two failures persist unchanged, and are worth noting precisely because the
+thermodynamics came out right:
+
+* **the lag response is still 8%** (model x1.06 against MD's x1.72). Being right
+  about the equilibrium distribution says nothing about being right about the
+  rate of approach to it.
+* **structures still clash** -- closest non-bonded pair 1.76 A against MD's
+  2.62 -- so sampling-time guidance is still needed for physical validity.
+
+## A bug worth recording
 
 The four runs before this one -- two on mdCATH, two on BBA -- were **invalid**,
 and their published numbers have been removed rather than corrected, because
