@@ -54,7 +54,7 @@ full table):
 | rollout RMSD over 250 ns | 8.15 A | 7.44 A |
 | coverage inside MD's p1-p99 band | 94% | 100% |
 | per-atom mobility, pearson | 0.805 | 1.0 |
-| lag response 0.2 -> 125 ns | x1.77 | x2.75 |
+| lag response 0.2 -> 125 ns | x2.51 [2.35, 2.68] | x2.93 [2.66, 3.22] |
 
 A rollout that stays stable across 50 autoregressive steps and lands where MD
 lands, and a real if incomplete dependence on lag. But the bond-RMS row above is
@@ -63,8 +63,8 @@ at +97,800 kJ/mol against MD's -5,600, and **93% of that gap is steric
 clashes** -- the closest non-bonded pair is 1.40 A, against 2.63 A in MD. Bonded
 neighbours are fine; non-bonded atoms are inside each other.
 
-The remaining shortfalls are a partial lag response (44% of what the data shows,
-saturating past 25 ns) and, more importantly, section 3.1 below.
+The remaining shortfalls are a partial lag response (79% of what the data
+shows, 95% CI 65-94%) and, more importantly, section 3.1 below.
 
 ---
 
@@ -195,8 +195,8 @@ Ranked by how close it already is:
    steps of 5 ns with intact chemistry, landing where MD lands.
 2. **Local fluctuation structure**, i.e. which atoms are mobile. Working, with a
    per-atom mobility correlation of 0.805.
-3. **Lag-dependent step size** -- partly: 44% of the required response,
-   saturating past 25 ns.
+3. **Lag-dependent step size** -- partly: 79% of the required response
+   (95% CI 65-94%).
 4. **Correct equilibrium ensembles** -- undetermined. No discrepancy is
    demonstrated at current sampling (1.8 sigma), but nothing guarantees one
    would not appear with more, and the usual remedy (an MH correction) is

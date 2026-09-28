@@ -248,7 +248,8 @@ to 13.79 A (450 K, 100 ns). The residual is squared, so the relative contributio
 to the gradient spans roughly 45:1 across those conditions, almost all of it
 between temperatures rather than between lags. Normalizing the target by its
 expected scale per window -- predicting a direction under a separately handled
-magnitude -- is the principled fix, and it has **not** been tested.
+magnitude -- is the principled fix. It has now been tested, and it does not
+work; see "Scale normalization" below.
 
 It has not been tested because a long detour intervened, and the detour is the
 more useful lesson.
@@ -273,7 +274,7 @@ that is one step in 256, so the mdCATH runs' conditioning heads crawled to
 partially-trained values; at batch 32 it never happens, so the BBA runs' heads
 sat at *exactly* zero. Exact zeros mean "never updated", not "trained badly".
 
-On a correctly trained BBA run the lag response is 44% of the required value
+On a correctly trained BBA run the lag response is 79% of the required value
 rather than -2%, so the conditioning does learn once gradients reach it, and the
 weighting question above is still open rather than answered.
 
@@ -335,13 +336,65 @@ object.
 A second, smaller point stands on its own:
 ---
 
+### Scale normalization does not fix the lag response
+
+The gradient-imbalance argument at the top of section 8 predicts that
+equalizing each window's contribution should let the lag conditioning learn.
+`LossConfig.scale_normalize` implements this as a pure reweighting --
+`weight /= s(tau)**2` with `s(tau) = a * (tau / 1 ns)**b` fitted per system
+(BBA `4.10 * tau**0.128`, Chignolin `2.10 * tau**0.066`) -- deliberately *not*
+as a lag-dependent `sigma_data`, so that any improvement would be attributable
+to gradient balance alone rather than to a changed prediction target.
+
+It was run on both systems against matched baselines. Lag response from 0.2 ns
+to 125 ns, 96 start points, 16 samples each, 95% CIs from a bootstrap over
+start points:
+
+| | ratio | 95% CI | % of MD's response |
+| --- | --- | --- | --- |
+| BBA, MD target | x2.93 | [2.66, 3.22] | -- |
+| BBA, baseline | x2.51 | [2.35, 2.68] | 79% [65, 94] |
+| BBA, scale-normalized | x2.17 | [2.02, 2.31] | 61% [50, 73] |
+| Chignolin, MD target | x1.93 | [1.62, 2.26] | -- |
+| Chignolin, baseline | x1.60 | [1.40, 1.82] | 65% [39, 107] |
+| Chignolin, scale-normalized | x1.62 | [1.42, 1.84] | 67% [40, 110] |
+
+Paired over bootstrap replicates: BBA **-0.343, 95% CI [-0.564, -0.123]** --
+significantly *worse*; Chignolin **+0.024, 95% CI [-0.276, +0.324]** -- no
+effect. The hypothesis is refuted on the system where it is measurable, and the
+cross-system evidence already pointed that way: gradient imbalance does not
+track lag-response failure across mdCATH (45:1), BBA (11.6:1) and Chignolin
+(3.0:1).
+
+The knob is kept, defaulted off, because it is cheap and tested; it should not
+be turned on.
+
+### The estimator, and a claim it broke
+
+The numbers above supersede earlier figures of 44% (BBA) and 8% (Chignolin).
+Those came from `step_size_response(..., n_starts=8)`, and the reported
+percentage is `(model - 1) / (MD - 1)`, which puts two noisy ratios in a ratio
+and divides by a small number. At 8 start points the sampling error on that
+quantity is larger than the quantity. The same Chignolin checkpoint, measured
+at increasing start counts, gives ratios of x1.06 (8 starts), x1.43 (24),
+x1.54 (48) and x1.60 (96); the same BBA checkpoint gives x1.77 (8), x2.56 (48)
+and x2.51 (96). The 8-start values are the outliers in both cases.
+
+Nothing about the model changed; the earlier estimate was under-sampled and
+reported without an error bar. Use at least 48 start points, and quote the
+interval. The mdCATH figures of 8% and 9% in section 8 were measured the same
+way and have not been re-run -- treat them as unresolved rather than as
+measurements.
+
+---
+
 ## 9. Configuration surface
 
 | block | dataclass | selected fields |
 | --- | --- | --- |
 | `model` | `MDOperatorConfig` | `target`, `sigma_data`, `history_len`, `superpose_window`, `lag_conditioning`, `lag_ref_ps`, `temperature_conditioning`, `self_conditioning`, `state_*_scale` |
 | `window` | `WindowDataset` | `lag_frames_min/max`, `lag_sampling`, `history_spacing`, `drop_short` |
-| `loss` | `LossConfig` | `weighting`, `time_dist`, `p_mean`, `p_std`, `self_cond_prob`, `bond_weight`, `semigroup_weight` |
+| `loss` | `LossConfig` | `weighting`, `time_dist`, `p_mean`, `p_std`, `self_cond_prob`, `bond_weight`, `semigroup_weight`, `scale_normalize` |
 | `train` | `TrainConfig` | `steps`, `batch_size`, `lr`, `new_head_lr_multiplier`, `warmup_steps`, `grad_clip`, `ema_decay`, `amp_dtype` |
 
 Worked configs: [`examples/train_mdcath_100.yaml`](../examples/train_mdcath_100.yaml)

@@ -258,7 +258,7 @@ Scored on the held-out 22.3 us, at lags from 0.2 to 125 ns:
 
 | metric | model | MD | note |
 | --- | --- | --- | --- |
-| lag response, 0.2 -> 125 ns | x1.77 | x2.75 | 44% of the required response |
+| lag response, 0.2 -> 125 ns | x2.51 [2.35, 2.68] | x2.93 [2.66, 3.22] | 79% of the required response, 95% CI 65-94% |
 | bond RMS | 0.133 A | 0.046 A | isotropic control: 8.21 A |
 | per-atom mobility, pearson | 0.805 | 1.0 | spread 0.31 against MD's 0.37 |
 | rollout bond RMS, 50 x 5 ns | 0.129 -> 0.135 A | 0.046 A | flat across the rollout |
@@ -310,7 +310,10 @@ could not, without retraining anything:
 A 16x energy reduction, and no frame is physically impossible any more. It is
 also **free**: every dynamics metric is unchanged within noise -- lag response
 x1.774 to x1.777, mobility r 0.805 to 0.805, rollout RMSD 8.15 to 8.27 A,
-coverage 93.6% to 93.3%.
+coverage 93.6% to 93.3%. (Those lag-response figures use the 8-start estimator
+that the absolute numbers above correct; the comparison here is paired over the
+same starts and seeds, so the difference is meaningful even though the level is
+not.)
 
 Turn it on with `--guidance-strength 0.05` in `examples/eval_bba.py`, or pass
 `guidance_spec=` to `propagate`/`rollout`.
@@ -348,10 +351,21 @@ a flow-matching model, which has no tractable proposal density.
 
 Two things are still wrong, and they are different in kind.
 
-**The lag response is 44% of what it should be**, and it saturates early: the
-model tracks MD up to 25 ns (6.93 A against 6.90 A) then stops, reaching 6.79 A
-at 125 ns where MD reaches 8.86 A. It has learned that longer means further, but
-not how much further at the long end.
+**The lag response is 79% of what it should be** (95% CI 65-94%). It does not
+saturate -- an earlier version of this section said it did, on an
+under-sampled measurement -- it under-responds by a widening margin:
+
+| lag | model | MD | model / MD |
+| --- | --- | --- | --- |
+| 0.2 ns | 2.81 A | 2.84 A | 0.99 |
+| 1 ns | 3.76 A | 3.81 A | 0.99 |
+| 5 ns | 5.06 A | 5.31 A | 0.95 |
+| 25 ns | 6.16 A | 7.18 A | 0.86 |
+| 125 ns | 7.21 A | 8.00 A | 0.90 |
+
+It has learned that longer means further, and tracks MD almost exactly to 1 ns;
+past that it moves too little, though it is still growing at the longest lag
+measured. 48 start points per lag, 16 samples each.
 
 **The sampled ensemble is not measurably off**, once the comparison is done
 with error bars. A rollout begun from an MD frame is not in the model's
@@ -398,9 +412,11 @@ to within roughly 1 kT.
 Two failures persist unchanged, and are worth noting precisely because the
 thermodynamics came out right:
 
-* **the lag response is still 8%** (model x1.06 against MD's x1.72). Being right
-  about the equilibrium distribution says nothing about being right about the
-  rate of approach to it.
+* **the lag response is still incomplete**: 65% of what the data shows, but with
+  a 95% CI of 39-107% it is not resolved on this system at all (model x1.60
+  [1.40, 1.82] against MD's x1.93 [1.62, 2.26]). Being right about the
+  equilibrium distribution says nothing about being right about the rate of
+  approach to it.
 * **structures still clash** -- closest non-bonded pair 1.76 A against MD's
   2.62 -- so sampling-time guidance is still needed for physical validity.
 
@@ -444,7 +460,7 @@ so it should never have been the only thing being watched.
   at current sampling (1.8 sigma on the folded fraction), but nothing in the
   objective guarantees one would not appear with better statistics. Check this with
   `examples/eval_bba.py` before reading anything thermodynamic off a rollout.
-- **The lag response is partial** (44% on BBA) and saturates at long lags.
+- **The lag response is partial** (79% on BBA, 95% CI 65-94%).
 - **Long rollouts compound their own error.** There is no energy function
   pulling a generated frame back onto the physical manifold. `rollout` reports
   bond drift and per-step displacement so divergence is visible; the bonded

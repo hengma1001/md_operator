@@ -87,7 +87,8 @@ barriers faster.
 decorrelation is a feature of an enhanced-sampling method *only if* the
 stationary distribution is preserved. Here it is not established: the folded
 population sits 1.8 sigma from MD's (not significant, but not verified either),
-the lag response is 44% of what the data shows, and nothing in a flow-matching
+the lag response reaches 79% of what the data shows (95% CI 65-94%), and
+nothing in a flow-matching
 objective constrains the stationary measure at all. An "independent sample" from
 a subtly wrong distribution is not worth 1/605th of an MD sample; it may be
 worth nothing.
