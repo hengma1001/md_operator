@@ -13,7 +13,7 @@ import pytest
 import torch
 
 from md_operator.data.features import synthetic_system
-from md_operator.evaluation import _bond_deviation, infer_bonds
+from md_operator.evaluation import _bond_deviation, infer_bonds, lag_response
 
 
 @pytest.mark.unit
@@ -120,3 +120,59 @@ def test_folded_threshold_is_applied_as_given():
     assert "folded_threshold_A" in params
     assert params["folded_threshold_A"].default == 3.0
     assert "subset" in params
+
+
+def test_lag_response_reports_interval_covering_the_point_estimate():
+    """The response ratio needs an error bar; check it is one, and is honest."""
+    rng = np.random.default_rng(0)
+    steps = [
+        {"lag_ns": 1, "md_step_A": 1.0, "model_step_A": 1.0,
+         "md_steps_A": rng.normal(1.0, 0.1, 64), "model_steps_A": rng.normal(1.0, 0.1, 64)},
+        {"lag_ns": 100, "md_step_A": 3.0, "model_step_A": 2.0,
+         "md_steps_A": rng.normal(3.0, 0.3, 64), "model_steps_A": rng.normal(2.0, 0.2, 64)},
+    ]
+    for row in steps:
+        row["md_step_A"] = float(row["md_steps_A"].mean())
+        row["model_step_A"] = float(row["model_steps_A"].mean())
+
+    out = lag_response(steps, n_boot=2000)
+
+    assert out["n_starts"] == 64
+    for key in ("model", "md", "fraction"):
+        lo, hi = out[f"{key}_ci"]
+        assert lo < hi, f"{key} interval is degenerate"
+        assert lo <= out[key] <= hi, f"{key} point estimate outside its own interval"
+
+
+def _synthetic_steps(md_long, model_long, seed=0, n=64):
+    rng = np.random.default_rng(seed)
+    steps = [
+        {"lag_ns": 1, "md_steps_A": rng.normal(1.0, 0.1, n), "model_steps_A": rng.normal(1.0, 0.1, n)},
+        {
+            "lag_ns": 100,
+            "md_steps_A": rng.normal(md_long, 0.1 * md_long, n),
+            "model_steps_A": rng.normal(model_long, 0.1 * model_long, n),
+        },
+    ]
+    for row in steps:
+        row["md_step_A"] = float(row["md_steps_A"].mean())
+        row["model_step_A"] = float(row["model_steps_A"].mean())
+    return steps
+
+
+def test_fraction_interval_blows_up_when_md_barely_responds():
+    """``(model - 1) / (md - 1)`` is unmeasurable when MD's own response is weak.
+
+    This is what made an 8-start Chignolin measurement read 8% and a 96-start
+    one 65%: the denominator is small and noisy, so the quotient is not
+    resolved however confident the point estimate looks.
+    """
+    width = lambda o: o["fraction_ci"][1] - o["fraction_ci"][0]
+    strong = lag_response(_synthetic_steps(3.0, 2.0), n_boot=4000)
+    weak = lag_response(_synthetic_steps(1.2, 1.15), n_boot=4000)
+    assert width(weak) > 5 * width(strong)
+
+
+def test_lag_response_needs_two_lags():
+    with pytest.raises(ValueError, match="two lags"):
+        lag_response([{"lag_ns": 1, "md_steps_A": np.ones(4), "model_steps_A": np.ones(4)}])

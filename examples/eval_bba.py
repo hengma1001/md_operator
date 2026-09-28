@@ -25,6 +25,7 @@ from md_operator.evaluation import (
     per_atom_mobility,
     rollout_stability,
     step_size_response,
+    lag_response,
     steric_clashes,
 )
 from md_operator.training import Trainer
@@ -51,6 +52,7 @@ def main() -> None:
     parser.add_argument("--traj", default=TRAJ)
     parser.add_argument("--val-start", type=int, default=VAL_START)
     parser.add_argument("--lags", default="1,5,25,125,625", help="in frames; 200 ps each")
+    parser.add_argument("--lag-starts", type=int, default=48, help="start points per lag; 8 is far too few for the response ratio")
     parser.add_argument("--samples", type=int, default=16)
     parser.add_argument("--ode-steps", type=int, default=32)
     parser.add_argument("--rollout-steps", type=int, default=50)
@@ -100,7 +102,7 @@ def main() -> None:
     print(f"held out   : frames {args.val_start}.. ({source.num_frames} frames, {source.num_frames * dt / 1e6:.1f} us)")
     print(f"lags       : {[f'{v * dt / 1000:g} ns' for v in lags]}\n")
 
-    steps = step_size_response(sampler, system, source, lags=lags, n_starts=8)
+    steps = step_size_response(sampler, system, source, lags=lags, n_starts=args.lag_starts)
     print("=== 1. step size vs lag ===")
     print(f"{'lag (ns)':>9} {'MD (A)':>9} {'model (A)':>10} {'ratio':>7}")
     for row in steps:
@@ -108,11 +110,14 @@ def main() -> None:
             f"{row['lag_ns'] * dt / 1000:>9g} {row['md_step_A']:>9.2f} "
             f"{row['model_step_A']:>10.2f} {row['ratio']:>7.2f}"
         )
-    md_resp = steps[-1]["md_step_A"] / steps[0]["md_step_A"]
-    mo_resp = steps[-1]["model_step_A"] / steps[0]["model_step_A"]
+    resp = lag_response(steps)
+    md_resp, mo_resp = resp["md"], resp["model"]
     print(
-        f"\n  lag response: MD x{md_resp:.2f}   model x{mo_resp:.2f}"
-        f"   ({100 * (mo_resp - 1) / (md_resp - 1):.0f}% of required)"
+        f"\n  lag response ({resp['n_starts']} starts, 95% CI over starts):"
+        f"\n    MD    x{md_resp:.2f} [{resp['md_ci'][0]:.2f}, {resp['md_ci'][1]:.2f}]"
+        f"\n    model x{mo_resp:.2f} [{resp['model_ci'][0]:.2f}, {resp['model_ci'][1]:.2f}]"
+        f"   -> {100 * resp['fraction']:.0f}% of required"
+        f" [{100 * resp['fraction_ci'][0]:.0f}%, {100 * resp['fraction_ci'][1]:.0f}%]"
     )
 
     chem = bonded_geometry(sampler, system, source, lag=args.rollout_lag)
@@ -227,8 +232,18 @@ def main() -> None:
 
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
+            dumped = [{k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in row.items()} for row in steps]
             json.dump(
-                {"steps": steps, "chemistry": chem, "mobility": mob, "rollout": roll, "coverage": cov}, fh, indent=2
+                {
+                    "steps": dumped,
+                    "lag_response": resp,
+                    "chemistry": chem,
+                    "mobility": mob,
+                    "rollout": roll,
+                    "coverage": cov,
+                },
+                fh,
+                indent=2,
             )
         print(f"\nwrote {args.out}")
 

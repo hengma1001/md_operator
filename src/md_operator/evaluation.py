@@ -182,8 +182,16 @@ def _md_reference(source, system, cfg, start: int, lag: int, device: str) -> tup
 
 
 @torch.no_grad()
-def step_size_response(sampler: Sampler, system, source, *, lags, n_starts: int = 6) -> list[dict]:
-    """How far a sampled step moves, against how far MD moves, per lag."""
+def step_size_response(sampler: Sampler, system, source, *, lags, n_starts: int = 48) -> list[dict]:
+    """How far a sampled step moves, against how far MD moves, per lag.
+
+    The per-start spread is large, and the lag *response* -- the ratio between
+    the longest and shortest lag -- divides two noisy means, so it needs far
+    more start points than it looks like it does. At ``n_starts=8`` the same
+    checkpoint has measured anywhere from x1.06 to x1.60 on Chignolin. The
+    per-start values are returned as ``model_steps_A`` / ``md_steps_A`` so a
+    caller can bootstrap an interval; see ``lag_response``.
+    """
     cfg = sampler.cfg
     flat_mask = system.ref_mask[0].bool()
     out = []
@@ -202,9 +210,49 @@ def step_size_response(sampler: Sampler, system, source, *, lags, n_starts: int 
                     "md_step_A": float(np.mean(md)),
                     "model_step_A": float(np.mean(model)),
                     "ratio": float(np.mean(model) / max(np.mean(md), 1e-6)),
+                    "md_steps_A": np.asarray(md),
+                    "model_steps_A": np.asarray(model),
                 }
             )
     return out
+
+
+def lag_response(steps: list[dict], *, n_boot: int = 20000, seed: int = 0) -> dict:
+    """Longest-to-shortest-lag step ratio, with a bootstrap interval.
+
+    Resamples start points (the unit of independence) to put a 95% CI on the
+    model and MD response ratios and on ``fraction``, the model's share of the
+    response MD shows, ``(model - 1) / (md - 1)``. That last quantity divides
+    by a small number and its interval is correspondingly wide -- report it.
+    """
+    if len(steps) < 2:
+        raise ValueError("need at least two lags to form a response ratio")
+    rng = np.random.default_rng(seed)
+    short, long = steps[0], steps[-1]
+
+    def draw(key: str, rec: dict) -> np.ndarray:
+        a = rec[key]
+        return a[rng.integers(0, len(a), (n_boot, len(a)))].mean(1)
+
+    model = draw("model_steps_A", long) / draw("model_steps_A", short)
+    md = draw("md_steps_A", long) / draw("md_steps_A", short)
+    frac = (model - 1.0) / np.where(np.abs(md - 1.0) < 1e-6, np.nan, md - 1.0)
+
+    def ci(a: np.ndarray) -> tuple[float, float]:
+        lo, hi = np.nanpercentile(a, [2.5, 97.5])
+        return float(lo), float(hi)
+
+    return {
+        "lag_ns_short": short["lag_ns"],
+        "lag_ns_long": long["lag_ns"],
+        "model": float(long["model_step_A"] / short["model_step_A"]),
+        "model_ci": ci(model),
+        "md": float(long["md_step_A"] / short["md_step_A"]),
+        "md_ci": ci(md),
+        "fraction": float(np.nanmedian(frac)),
+        "fraction_ci": ci(frac),
+        "n_starts": int(len(short["model_steps_A"])),
+    }
 
 
 @torch.no_grad()

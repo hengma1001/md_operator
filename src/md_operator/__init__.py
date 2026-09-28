@@ -48,6 +48,7 @@ _EXPORTS = {
     "rollout": "md_operator.rollout",
     "Sampler": "md_operator.evaluation",
     "step_size_response": "md_operator.evaluation",
+    "lag_response": "md_operator.evaluation",
     "per_atom_mobility": "md_operator.evaluation",
     "bonded_geometry": "md_operator.evaluation",
     "rollout_stability": "md_operator.evaluation",
