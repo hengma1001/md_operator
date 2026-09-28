@@ -1,0 +1,105 @@
+# Train an MD operator on the DE Shaw Chignolin (CLN025, DESRES) folding trajectory.
+#
+#   python examples/prepare_folding_traj.py \
+#       /nfs/.../FoldingTraj/CLN025/CLN025-0-protein --out data/CLN025_heavy.npy
+#   md-operator train examples/train_cln025.yaml
+#
+# Chignolin is the system on which thermodynamic correctness can actually be
+# measured. Its folding free energy is determined to +-0.76 kJ/mol over 107 us
+# (tau_int 839 ns, ~127 independent configurations, P(folded) = 0.79), against
+# +-2.29 for BBA. The +3.1 kJ/mol discrepancy that BBA could only resolve at
+# 1.1 sigma would land near 4 sigma here.
+#
+# Displacement saturates early and stays small -- 2.03 A at 0.2 ns, 2.29 A at
+# 5 ns, 3.51 A at 500 ns -- so the dynamic range across lags is only ~1.7x and
+# the gradient-weight spread that dominated mdCATH is largely absent.
+
+pretrained: /homes/heng.ma/Research/pkgs/mol_ensemble_gen/runs/finetune_v5_flow/checkpoint.pt
+
+# 1.114M frames; the last 10% is held out as a contiguous block of time. A
+# random frame split would leak -- a held-out frame sits 200 ps from a trained
+# neighbour. Chignolin folds and unfolds repeatedly, so the tail contains both
+# states.
+data:
+  - name: CLN025_train
+    topology: /homes/heng.ma/Research/FoldingTraj/CLN025/CLN025-0-protein/CLN0.pdb
+    trajectory: data/CLN025_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 340.0
+    frame_end: 481000
+
+val_data:
+  - name: CLN025_val
+    topology: /homes/heng.ma/Research/FoldingTraj/CLN025/CLN025-0-protein/CLN0.pdb
+    trajectory: data/CLN025_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 340.0
+    frame_start: 481000
+
+model:
+  target: displacement
+  # Measured on this trajectory: the superposed displacement at the
+  # log-uniform median lag (~10 ns) is ~2.5 A.
+  sigma_data: 2.5
+  history_len: 2
+  lag_conditioning: true
+  lag_ref_ps: 10000.0          # 10 ns, the geometric-mean lag
+  # A single temperature, so there is nothing to condition on -- and leaving it
+  # off is what makes this a clean test of the lag axis.
+  temperature_conditioning: false
+  self_conditioning: true
+  superpose_window: true
+  # No ESMFold2 conditioning cache exists for Chignolin. It matters little here: for
+  # a single system s_inputs is a constant the model absorbs immediately, and
+  # the warm start's real value is the all-atom stereochemistry in the atom
+  # stack, which still applies.
+  learned_topology_conditioning: true
+  state_position_scale: 16.0
+  state_velocity_scale: 2.5
+
+window:
+  # 1 to 2500 frames == 0.2 ns to 500 ns, log-uniform over 3.4 decades. The
+  # widest window spans 2 * 2500 frames against 1.0M, so no shortage of starts.
+  lag_frames_min: 1
+  lag_frames_max: 2500
+  lag_sampling: loguniform
+  history_spacing: lag
+
+loss:
+  weighting: edm
+  # Divide each window's squared error by the target scale expected at its
+  # lag, s(tau) = 2.1 * (tau/1ns)^0.066, fitted from this trajectory. Tests
+  # whether the gradient imbalance across lags is what limits the lag
+  # response. The evidence is against it -- across three systems the
+  # imbalance does not track the failure (mdCATH 45:1 -> 9%, BBA 11.6:1 ->
+  # 44%, Chignolin 3.0:1 -> 8%) -- so this is a falsification test.
+  scale_normalize: true
+  target_scale_a: 2.1
+  target_scale_exponent: 0.066
+  # mdCATH run 2 established that -1.2 (ESMFold2's structure-prediction band)
+  # starves the conditioning: it put the median sigma at 21% of the data scale.
+  # 0.0 puts it at sigma_data.
+  p_mean: 0.0
+  self_cond_prob: 0.5
+  # The PDB supplies real connectivity (255 bonds, 1.427 A mean), so this needs
+  # no inferred bonds, unlike the mdCATH path.
+  bond_weight: 0.05
+  semigroup_weight: 0.0
+
+train:
+  steps: 20000
+  batch_size: 32
+  lr: 5.0e-5
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 300
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  num_workers: 4
+  log_every: 50
+  val_every: 2000
+  val_batches: 20
+  ckpt_every: 5000
+  out_dir: runs/cln025_scalenorm
+  seed: 0
+  device: cuda

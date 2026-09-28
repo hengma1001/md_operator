@@ -66,6 +66,30 @@ class LossConfig:
     #: * ``"uniform"`` -- raw Angstrom error. Maximal high-noise emphasis, at the
     #:   cost of spending capacity where the target is nearly irreducible.
     weighting: str = "edm"
+    #: Divide each window's squared error by the target scale expected at its
+    #: lag, so every conditioning regime contributes comparably to the gradient.
+    #:
+    #: The motivation: the residual is squared while the target scale varies
+    #: with the conditioning, so without this the fit is dominated by whichever
+    #: corner moves furthest -- 45:1 across conditions on mdCATH, 11.6:1 on BBA.
+    #:
+    #: The counter-evidence, recorded because it matters more than the
+    #: motivation: across three systems the imbalance does not track the failure
+    #: it is supposed to explain. mdCATH 45:1 gives a 9% lag response, BBA
+    #: 11.6:1 gives 44%, Chignolin 3.0:1 gives 8%. The *least* imbalanced system
+    #: is the worst. Treat this as an experiment, not a fix.
+    #:
+    #: Deliberately implemented as a reweighting only. Making ``sigma_data`` a
+    #: function of lag would balance the gradient too, but it would also hand
+    #: the model the step magnitude analytically, and then an improved lag
+    #: response would not distinguish the two effects.
+    scale_normalize: bool = False
+    #: Expected target scale in Angstrom at a 1 ns lag, and its power-law
+    #: exponent: ``s(tau) = a * (tau / 1 ns) ** b``. Fitted offline from the
+    #: trajectory (BBA 4.10 / 0.128, Chignolin 2.10 / 0.066).
+    target_scale_a: float = 4.0
+    target_scale_exponent: float = 0.0
+
     #: SNR cap for ``weighting="min_snr"``. Smaller pushes more weight to high
     #: noise: gamma = 10 gives it 14% of the gradient, 5 gives 20%, 1 gives 38%.
     min_snr_gamma: float = 5.0
@@ -109,6 +133,8 @@ class LossConfig:
     def __post_init__(self) -> None:
         if self.weighting not in WEIGHTINGS:
             raise ValueError(f"weighting must be one of {WEIGHTINGS}, got {self.weighting!r}")
+        if self.target_scale_a <= 0:
+            raise ValueError(f"target_scale_a must be positive, got {self.target_scale_a}")
         if self.min_snr_gamma <= 0:
             raise ValueError(f"min_snr_gamma must be positive, got {self.min_snr_gamma}")
 
@@ -245,7 +271,12 @@ class OperatorFlowLoss(nn.Module):
         y_hat = model(y_noisy, sigma, self_cond=self_cond, **cond)
 
         err = _masked_mean_sq(y_hat - y, mask)
-        loss = (self.noise_weight(sigma, t) * err).mean()
+        weight = self.noise_weight(sigma, t)
+        if lc.scale_normalize:
+            lag_ns = (batch["lag_ps"].to(err.dtype) / 1000.0).clamp(min=1e-6)
+            scale = lc.target_scale_a * lag_ns**lc.target_scale_exponent
+            weight = weight / scale**2
+        loss = (weight * err).mean()
 
         metrics = {
             "loss_flow": float(loss.detach()),

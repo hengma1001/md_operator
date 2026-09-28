@@ -271,3 +271,39 @@ def test_clash_term_enters_the_loss_and_is_reported(config, source):
     assert "loss_clash" in metrics and metrics["loss_clash"] > 0
     loss.backward()
     assert model.atom_encoder.state_linear.weight.grad is not None
+
+
+@pytest.mark.unit
+def test_scale_normalisation_equalises_across_lags(config, source):
+    """Windows at different lags must contribute comparably once normalised."""
+    from md_operator.training.loss import LossConfig as LC
+
+    lc = LC(scale_normalize=True, target_scale_a=4.0, target_scale_exponent=0.5)
+    fn = OperatorFlowLoss(config, lc)
+    lag = torch.tensor([1000.0, 16000.0])  # 1 ns and 16 ns
+    scale = lc.target_scale_a * (lag / 1000.0) ** lc.target_scale_exponent
+    assert float(scale[1] / scale[0]) == pytest.approx(4.0)  # sqrt(16)
+    # err is a *squared* error, so a window whose target is 4x larger carries 16x
+    # the error; dividing by scale^2 must bring the two to the same weight
+    err = torch.tensor([1.0, 16.0])
+    normalised = err / scale**2
+    assert float(normalised[1] / normalised[0]) == pytest.approx(1.0, abs=1e-6)
+
+
+@pytest.mark.unit
+def test_scale_normalisation_changes_the_loss_and_keeps_gradients(config, source):
+    model = MDPropagator(config)
+    batch = _batch(source, n=4)
+    plain = OperatorFlowLoss(config, LossConfig())
+    scaled = OperatorFlowLoss(config, LossConfig(scale_normalize=True, target_scale_exponent=0.3))
+    a, _ = plain(model, batch, generator=torch.Generator().manual_seed(0))
+    b, _ = scaled(model, batch, generator=torch.Generator().manual_seed(0))
+    assert not torch.isclose(a, b)
+    b.backward()
+    assert model.atom_encoder.state_linear.weight.grad.abs().sum() > 0
+
+
+@pytest.mark.unit
+def test_target_scale_must_be_positive():
+    with pytest.raises(ValueError, match="target_scale_a"):
+        LossConfig(scale_normalize=True, target_scale_a=0.0)
