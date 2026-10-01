@@ -97,18 +97,49 @@ def main() -> None:
             md, mo = np.mean([r["md_step_A"] for r in sub]), np.mean([r["model_step_A"] for r in sub])
             print(f"{temperature:>6} {lag:>9} {md:>9.2f} {mo:>10.2f} {mo / md:>7.2f}")
 
-    def _response(key, lo, hi, rows):
-        a = [r for r in rows if r[key] == lo]
-        b = [r for r in rows if r[key] == hi]
-        md = np.mean([r["md_step_A"] for r in b]) / np.mean([r["md_step_A"] for r in a])
-        mo = np.mean([r["model_step_A"] for r in b]) / np.mean([r["model_step_A"] for r in a])
-        return md, mo, 100.0 * (mo - 1) / (md - 1) if md > 1 else float("nan")
+    def _response(key, lo, hi, rows, n_boot=20000, seed=0):
+        """Response ratio with a 95% CI bootstrapped over domains.
+
+        Domains are the unit of independence here, and they are paired between
+        the two conditions -- the same domain contributes to both, so resample
+        domain labels once and read both ends off the same draw. Reporting this
+        without an interval is how the earlier 8%/9% figures happened.
+        """
+        doms = sorted({r["domain"] for r in rows})
+
+        def per_domain(sel, field):
+            out = []
+            for d in doms:
+                vals = [r[field] for r in rows if r["domain"] == d and r[key] == sel]
+                out.append(np.mean(vals) if vals else np.nan)
+            return np.asarray(out, dtype=float)
+
+        md_lo, md_hi = per_domain(lo, "md_step_A"), per_domain(hi, "md_step_A")
+        mo_lo, mo_hi = per_domain(lo, "model_step_A"), per_domain(hi, "model_step_A")
+        md = np.nanmean(md_hi) / np.nanmean(md_lo)
+        mo = np.nanmean(mo_hi) / np.nanmean(mo_lo)
+        pct = 100.0 * (mo - 1) / (md - 1) if md > 1 else float("nan")
+
+        rng = np.random.default_rng(seed)
+        idx = rng.integers(0, len(doms), (n_boot, len(doms)))
+        b_md = np.nanmean(md_hi[idx], 1) / np.nanmean(md_lo[idx], 1)
+        b_mo = np.nanmean(mo_hi[idx], 1) / np.nanmean(mo_lo[idx], 1)
+        b_pct = 100.0 * (b_mo - 1) / np.where(np.abs(b_md - 1) < 1e-6, np.nan, b_md - 1)
+        ci = lambda a: tuple(float(v) for v in np.nanpercentile(a, [2.5, 97.5]))
+        return md, mo, pct, {"md_ci": ci(b_md), "model_ci": ci(b_mo), "pct_ci": ci(b_pct), "n_domains": len(doms)}
 
     print("\n=== 2. conditioning response (the headline number) ===")
-    md, mo, pct = _response("lag_ns", lags[0], lags[-1], steps)
-    print(f"  lag {lags[0]} -> {lags[-1]} ns : MD x{md:.2f}   model x{mo:.2f}   ({pct:.0f}% of required)")
-    md, mo, pct = _response("temperature_k", temperatures[0], temperatures[-1], steps)
-    print(f"  T {temperatures[0]} -> {temperatures[-1]} K : MD x{md:.2f}   model x{mo:.2f}   ({pct:.0f}% of required)")
+    for label, key, lo, hi in (
+        (f"lag {lags[0]} -> {lags[-1]} ns", "lag_ns", lags[0], lags[-1]),
+        (f"T {temperatures[0]} -> {temperatures[-1]} K", "temperature_k", temperatures[0], temperatures[-1]),
+    ):
+        md, mo, pct, ci = _response(key, lo, hi, steps)
+        print(
+            f"  {label:<22}: MD x{md:.2f} [{ci['md_ci'][0]:.2f}, {ci['md_ci'][1]:.2f}]"
+            f"   model x{mo:.2f} [{ci['model_ci'][0]:.2f}, {ci['model_ci'][1]:.2f}]"
+            f"   -> {pct:.0f}% [{ci['pct_ci'][0]:.0f}%, {ci['pct_ci'][1]:.0f}%] of required"
+            f"   ({ci['n_domains']} domains)"
+        )
 
     print("\n=== 3. chemistry: RMS bond deviation from the reference ===")
     for temperature in temperatures:
@@ -151,8 +182,8 @@ def main() -> None:
         print(f"  baseline: {args.baseline}")
         print(f"\n  {'metric':<34} {'baseline':>10} {'this run':>10} {'target':>10}")
 
-        b_md, b_mo, _ = _response("lag_ns", lags[0], lags[-1], base["steps"])
-        _, n_mo, _ = _response("lag_ns", lags[0], lags[-1], steps)
+        b_md, b_mo = _response("lag_ns", lags[0], lags[-1], base["steps"])[:2]
+        n_mo = _response("lag_ns", lags[0], lags[-1], steps)[1]
         print(f"  {'lag response (x)':<34} {b_mo:>10.2f} {n_mo:>10.2f} {b_md:>10.2f}")
 
         b_md, b_mo, _ = _response("temperature_k", temperatures[0], temperatures[-1], base["steps"])
@@ -180,7 +211,8 @@ def main() -> None:
 
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
-            json.dump({"steps": steps, "chemistry": chem, "mobility": mob, "rollout": roll}, fh, indent=2)
+            dumped = [{k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in r.items()} for r in steps]
+            json.dump({"steps": dumped, "chemistry": chem, "mobility": mob, "rollout": roll}, fh, indent=2)
         print(f"\nwrote {args.out}")
 
 
