@@ -1,0 +1,268 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\newcolumntype{R}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{siunitx}
+\usepackage[colorlinks=true,linkcolor=black,urlcolor=blue!60!black,citecolor=black]{hyperref}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{caption}
+
+\captionsetup{font=small,labelfont=bf}
+\titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,parsep=0pt,topsep=4pt}
+\sisetup{group-separator={,},group-minimum-digits=4}
+
+\newcommand{\Aa}{\text{\AA}}
+\newcommand{\kjmol}{\si{\kilo\joule\per\mole}}
+
+\title{\textbf{A neural operator for molecular dynamics}\\[2pt]
+       \large Results, limits, and a record of corrected claims}
+\author{\texttt{md\_operator} --- branch \texttt{feat/md-operator}}
+\date{1 October 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+A Markov transition kernel $G_\tau : p(x_t) \to p(x_{t+\tau})$ is trained on top
+of the ESMFold2 all-atom diffusion denoiser to emulate molecular dynamics, with
+the lag $\tau$ supplied as a continuous conditioning input. On Chignolin the
+sampled equilibrium ensemble is correct to $0.1\sigma$ of the folding free
+energy. Local fluctuation structure transfers well within a system; conditioning
+on lag transfers poorly across systems; raw samples are not force-field-valid
+and require sampling-time correction. A substantial part of this document
+records five published figures that were wrong, because the failure mode they
+share is more informative than any single result.
+\end{abstract}
+
+\section{What was built}
+
+A transition-kernel neural operator over all-atom coordinates, warm-started
+name-for-name from a \num{131500000}-parameter ESMFold2 denoiser. The training
+objective is conditional flow matching, written as a weighted $x_0$ regression
+with EDM preconditioning; lag $\tau$ and temperature enter as continuous scalar
+conditioning. SE(3) equivariance is obtained by \emph{canonicalization} --- a
+Kabsch superposition onto a reference structure, the network, then its inverse
+--- rather than by an equivariant architecture. Because the sandwich is exactly
+equivariant whatever the network does, this holds to float32 precision through
+multi-step rollouts, which is verified in the test suite.
+
+Training data: mdCATH (100 domains, two temperatures) and DESRES folding
+trajectories for BBA/1FME, Chignolin/CLN025 and Trp-cage/2JOF. The repository
+carries 23 commits, 168 passing tests and 5 skipped.
+
+\section{What works}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Capability} & \textbf{Result} & \textbf{System} \\
+\midrule
+Equilibrium ensemble & $\Delta\Delta G = +0.11 \pm 1.01$ \kjmol\ ($0.1\sigma$) & Chignolin \\
+Distribution shape & $R_g$, $Q$ at $0.1\times$ / $0.0\times$ the MD noise floor & Chignolin \\
+Per-atom mobility & Pearson $0.946$ & Chignolin \\
+Per-atom mobility & Pearson $0.805$ & BBA \\
+Lag response & $79\%$ [65, 94] of MD's, exact to 1\% out to 1\,ns & BBA \\
+Short rollout & bond RMS flat, $0.129 \to 0.135$\,\Aa\ over $50 \times 5$\,ns & BBA \\
+Coverage of MD's band & 94--98\% & both \\
+\bottomrule
+\end{tabular}
+\caption{Capabilities the model demonstrably has. Intervals are 95\%.}
+\end{table}
+
+\noindent
+The Chignolin result is the strongest claim available. BBA cannot settle whether
+the ensemble is right --- its folding free energy carries $\pm 2.29$ \kjmol\ over
+\SI{223}{\micro\second} --- whereas Chignolin determines the same quantity to
+$\pm 0.76$ \kjmol\ on a third of the trajectory. The agreement is therefore a
+\emph{bound}, not an absence of evidence: the identical experiment would have
+detected BBA's apparent $+3.1$ \kjmol\ discrepancy at roughly $4\sigma$. The
+sampled ensemble is correct to within about $1\,k_\mathrm{B}T$.
+
+\subsection{Physical validity requires sampling-time correction}
+
+Raw samples are not force-field-valid: an amber14/OBC2 single-point energy, with
+hydrogens rebuilt identically for both sets, places model frames at a median
+$+\num{97800}$ \kjmol\ against MD's $-\num{5600}$, and 93\% of the excess is
+steric. Bond RMS cannot see this, because bonded \emph{neighbours} are fine; it
+is non-bonded pairs that collide.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & \textbf{No guidance} & \textbf{+ guidance} & \textbf{MD} \\
+\midrule
+Closest non-bonded pair (\Aa)   & 1.26    & \textbf{2.26}  & 2.63 \\
+amber14 energy, median (\kjmol)  & $+\num{97813}$ & $\mathbf{+\num{6008}}$ & $-\num{5610}$ \\
+Frames outside a possible range  & 21/40   & \textbf{0/40}  & 0/40 \\
+Non-bonded term (\kjmol)         & $+\num{88966}$ & $\mathbf{-1950}$ & $-4288$ \\
+\bottomrule
+\end{tabular}
+\caption{Steric guidance applied as a gradient correction during the ODE. Every
+dynamics metric is unchanged within noise, so the correction is free.}
+\end{table}
+
+\section{What does not work}
+
+\begin{itemize}
+  \item \textbf{Conditioning does not transfer across systems.} On mdCATH the
+        lag response is $8\%$ [7, 10] and the temperature response $25\%$
+        [18, 37], against $79\%$ for single-system runs on the same metric. The
+        multi-system model does not learn lag conditioning; the single-system
+        models do. This is the central unresolved question, since the efficiency
+        argument only closes if one training investment amortizes across targets.
+  \item \textbf{Long rollouts fail.} Of 8 chains run to \SI{22.3}{\micro\second}
+        at a \SI{5}{\nano\second} lag, 4 left the physical range (C$\alpha$-RMSD
+        to native above 20\,\Aa), the earliest at \SI{9.4}{\micro\second}, and 2
+        disintegrated entirely (mean RMSD 102 and 132\,\Aa). Routine rollout
+        testing covers 50 steps, or \SI{250}{\nano\second}, and sees none of it.
+  \item \textbf{Kinetics show no measurable difference from MD}, in either
+        direction (ratio $0.84\times$, not resolved to better than $\sim 2\times$).
+\end{itemize}
+
+\subsection{Two negative results on the training loss}
+
+Both are worth recording because each looked like it was working.
+
+A \texttt{clash\_weight} penalty acts on the $x_0$ prediction, which is a
+posterior \emph{mean} and therefore smooth, while the clashes live in the
+\emph{sample}. Measured on a trained model the penalty reads $0.0096$ on the
+$x_0$ prediction at the training median noise level and $0.0332$ on the ODE
+sample. Training drove it down $11\times$ and changed nothing that matters. The
+identical penalty applied at sampling time works (Table 2).
+
+Scale normalization --- reweighting each window by its expected displacement
+scale, $w \mathbin{/}\mathrel{=} s(\tau)^2$ --- was predicted by the
+gradient-imbalance argument to let the lag conditioning learn. Run against
+matched baselines it made BBA significantly \emph{worse} ($-0.343$, 95\% CI
+$[-0.564, -0.123]$) and did nothing on Chignolin ($+0.024$, $[-0.276, +0.324]$).
+The hypothesis is refuted on the system where it is measurable.
+
+\section{A record of corrected claims}
+
+Five headline figures were wrong. They are collected here because they share one
+failure mode: a statistic was quoted without checking what it could physically
+resolve.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}R{0.26\textwidth}R{0.15\textwidth}R{0.20\textwidth}R{0.30\textwidth}@{}}
+\toprule
+\textbf{Claim} & \textbf{Was} & \textbf{Is} & \textbf{Cause} \\
+\midrule
+Four training runs & conditioning starved & invalid &
+  a \texttt{no\_grad} pass inside autocast poisoned the weight-cast cache;
+  100\% of weights never entered the autograd graph \\
+Lag response, BBA & 44\% & \textbf{79\%} [65, 94] & 8 start points, no error bar \\
+Lag response, Chignolin & 8\% & \textbf{65\%} [39, 107], unresolved & same \\
+``Saturates past 25\,ns'' & --- & does not saturate & same \\
+Decorrelation speed-up & $27\times$ & $\sim\!1\times$ &
+  \SI{1.5}{\micro\second} chains compared against \SI{22.3}{\micro\second} MD \\
+Throughput vs.\ MD & 2.7--22$\times$ & \textbf{2{,}700--22{,}000}$\times$ &
+  emulator column in \si{\micro\second}/day, labelled ns/day \\
+\bottomrule
+\end{tabular}
+\caption{Corrected figures. The folded-fraction claim was additionally wrong
+three times before error bars were attached to it.}
+\end{table}
+
+\subsection{The autocast bug}
+
+\texttt{OperatorFlowLoss} runs its self-conditioning pass under \texttt{no\_grad}
+\emph{inside} the trainer's autocast region. Autocast caches the low-precision
+copy of each \texttt{nn.Linear} weight; that \texttt{no\_grad} pass filled the
+cache with copies carrying no autograd history, and only LayerNorm and adaLN
+scales trained. The loss fell convincingly throughout, because renormalizing a
+warm-started network goes a long way.
+
+What exposed it: the self-conditioning pass is skipped with probability
+$(1 - p)^B$. At batch 8 that is one step in 256, so the mdCATH runs' conditioning
+heads crawled to partially-trained values; at batch 32 it never happens, so the
+BBA heads sat at \emph{exactly} zero. Exact zeros mean ``never updated'', not
+``trained badly''. A loss curve cannot distinguish learning from renormalizing a
+frozen network, so it should never have been the only thing watched.
+
+\subsection{The decorrelation artifact}
+
+A windowed autocorrelation estimator cannot report a $\tau$ much larger than a
+small fraction of the series it is given, so \SI{1.5}{\micro\second} chains could
+not have produced a number near \SI{1775}{\nano\second} whatever the model did.
+Re-running 8 emulator chains to \SI{22.3}{\micro\second} --- matching the
+held-out MD exactly --- and estimating both sides with one estimator:
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Window} & \textbf{MD} & \textbf{Emulator} & \textbf{Ratio} \\
+\midrule
+\SI{1.5}{\micro\second}  & \SI{46}{\nano\second}  & \SI{56}{\nano\second}  & $0.83\times$ \\
+\SI{3.0}{\micro\second}  & \SI{112}{\nano\second} & \SI{106}{\nano\second} & $1.06\times$ \\
+\SI{5.0}{\micro\second}  & \SI{155}{\nano\second} & \SI{190}{\nano\second} & $0.81\times$ \\
+\SI{9.4}{\micro\second}  & \SI{548}{\nano\second} & \SI{347}{\nano\second} & $1.58\times$ \\
+\SI{22.3}{\micro\second} & \SI{796}{\nano\second} & \SI{953}{\nano\second} & $0.84\times$ \\
+\bottomrule
+\end{tabular}
+\caption{Integrated autocorrelation time of the C$\alpha$-RMSD to native, at
+matched series length. The estimate grows monotonically with window length on
+identical data, which is the artifact.}
+\end{table}
+
+\noindent
+The emulator does not decorrelate faster; if anything it is slower. The
+explanation previously attached to the $27\times$ --- a flatter free-energy
+landscape crossing barriers faster --- is unsupported by this measurement.
+
+Note that the two largest corrections moved in \emph{opposite} directions. The
+unit error understated the emulator by $1000\times$ and the $\tau$ error
+overstated it by $\sim\!14\times$, so the independent-sample figure went from
+$605\times$ to $\num{18800}\times$ against explicit-solvent MD. The bias was not
+toward flattering the model; it was toward whatever the unexamined estimator
+happened to return.
+
+\subsection{What changed as a result}
+
+Both estimators now report their own uncertainty.
+\texttt{evaluation.lag\_response} bootstraps intervals over start points and
+defaults to 48 of them rather than 8. \texttt{kinetics} returns the window it
+chose, whether that window closed, and $\tau$ as a fraction of the series;
+\texttt{matched\_length\_tau} slices a long series to a short one's length so
+that the honest comparison is the easy one to perform.
+
+One test records a subtlety found while writing it: a 400-point series with a
+true $\tau$ of $\sim\!100$ reports $\sim\!40$ \emph{and still satisfies} Sokal's
+windowing criterion. The convergence flag is not the safeguard; $\tau$ as a
+fraction of the series is.
+
+\section{Open questions}
+
+\begin{enumerate}
+  \item \textbf{Transferability.} The gap between multi-system (8\%) and
+        single-system (79\%) lag response is now measured rather than suspected,
+        and it decides whether the method can repay its training cost. For a
+        system whose MD one already has, the emulator cannot produce more
+        independent information than its training data contained.
+  \item \textbf{Long-rollout stability.} Half the chains fail before
+        \SI{22.3}{\micro\second} and nothing currently detects it. Sustained
+        sampling needs a restart criterion.
+  \item \textbf{Exact Metropolis correction.} Blocked: no tractable proposal
+        density is available for the ODE sampler.
+  \item \textbf{An audit of the remaining quoted figures.} Five of the five
+        examined so far were wrong. The unexamined ones should not be assumed
+        right.
+\end{enumerate}
+
+\end{document}
