@@ -35,9 +35,10 @@ A Markov transition kernel $G_\tau : p(x_t) \to p(x_{t+\tau})$ is trained on top
 of the ESMFold2 all-atom diffusion denoiser to emulate molecular dynamics, with
 the lag $\tau$ supplied as a continuous conditioning input. On Chignolin the
 sampled equilibrium ensemble is correct to $0.1\sigma$ of the folding free
-energy. Local fluctuation structure transfers well within a system; conditioning
-on lag transfers poorly across systems; raw samples are not force-field-valid
-and require sampling-time correction. A substantial part of this document
+energy. Local fluctuation structure transfers well within a system; raw samples are not
+force-field-valid and require sampling-time correction; whether conditioning
+transfers \emph{across} systems remains unmeasured, because the only
+multi-system runs predate a trainer bug that crippled them. A substantial part of this document
 records five published figures that were wrong, because the failure mode they
 share is more informative than any single result.
 \end{abstract}
@@ -116,12 +117,18 @@ dynamics metric is unchanged within noise, so the correction is free.}
 \section{What does not work}
 
 \begin{itemize}
-  \item \textbf{Conditioning does not transfer across systems.} On mdCATH the
-        lag response is $8\%$ [7, 10] and the temperature response $25\%$
-        [18, 37], against $79\%$ for single-system runs on the same metric. The
-        multi-system model does not learn lag conditioning; the single-system
-        models do. This is the central unresolved question, since the efficiency
-        argument only closes if one training investment amortizes across targets.
+  \item \textbf{Cross-system transfer is unmeasured.} On mdCATH the lag
+        response is $8\%$ [7, 10] against $79\%$ for single-system runs, but
+        both mdCATH checkpoints predate the autocast fix of
+        Section~\ref{sec:autocast} and their zero-initialized lag projection
+        carries a norm of 0.475 and 1.136, against 11.4--11.6 for the trained
+        single-system runs. The 8\% describes a checkpoint whose lag head
+        barely trained, not multi-system training. Re-measuring it with 48
+        start points and a domain bootstrap tightened the interval, which is
+        worth nothing when the estimand is the wrong model. mdCATH has never
+        been trained with a working trainer. This remains the central question,
+        since the efficiency argument only closes if one training investment
+        amortizes across targets --- it is simply not yet asked.
   \item \textbf{Long rollouts fail.} Of 8 chains run to \SI{22.3}{\micro\second}
         at a \SI{5}{\nano\second} lag, 4 left the physical range (C$\alpha$-RMSD
         to native above 20\,\Aa), the earliest at \SI{9.4}{\micro\second}, and 2
@@ -167,6 +174,8 @@ Four training runs & conditioning starved & invalid &
   100\% of weights never entered the autograd graph \\
 Lag response, BBA & 44\% & \textbf{79\%} [65, 94] & 8 start points, no error bar \\
 Lag response, Chignolin & 8\% & \textbf{65\%} [39, 107], unresolved & same \\
+Lag response, mdCATH & 8\% & \textbf{unmeasured} &
+  checkpoint predates the autocast fix; its lag head never trained \\
 ``Saturates past 25\,ns'' & --- & does not saturate & same \\
 Decorrelation speed-up & $27\times$ & $\sim\!1\times$ &
   \SI{1.5}{\micro\second} chains compared against \SI{22.3}{\micro\second} MD \\
@@ -179,6 +188,7 @@ three times before error bars were attached to it.}
 \end{table}
 
 \subsection{The autocast bug}
+\label{sec:autocast}
 
 \texttt{OperatorFlowLoss} runs its self-conditioning pass under \texttt{no\_grad}
 \emph{inside} the trainer's autocast region. Autocast caches the low-precision
@@ -250,11 +260,11 @@ fraction of the series is.
 \section{Open questions}
 
 \begin{enumerate}
-  \item \textbf{Transferability.} The gap between multi-system (8\%) and
-        single-system (79\%) lag response is now measured rather than suspected,
-        and it decides whether the method can repay its training cost. For a
-        system whose MD one already has, the emulator cannot produce more
-        independent information than its training data contained.
+  \item \textbf{Transferability.} Unmeasured, and it decides whether the method
+        can repay its training cost: for a system whose MD one already has, the
+        emulator cannot produce more independent information than its training
+        data contained. Answering it needs an mdCATH retrain on the fixed
+        trainer, roughly 5 GPU-hours at the original settings.
   \item \textbf{Long-rollout stability.} Half the chains fail before
         \SI{22.3}{\micro\second} and nothing currently detects it. Sustained
         sampling needs a restart criterion.

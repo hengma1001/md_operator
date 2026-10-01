@@ -133,3 +133,6 @@ runs/
 
 # Prepared trajectory arrays: multi-GB coordinate memmaps.
 /data/
+
+# archived working logs
+logs/

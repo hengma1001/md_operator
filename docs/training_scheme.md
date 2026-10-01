@@ -385,21 +385,32 @@ reported without an error bar. Use at least 48 start points, and quote the
 interval.
 
 The mdCATH figures were re-run the same way, bootstrapping over domains rather
-than start points because domains are the unit of independence there, and they
-**hold**:
+than start points because domains are the unit of independence there:
 
 | mdCATH, 10 held-out domains | MD | model | % of required |
 | --- | --- | --- | --- |
-| lag 1 -> 100 ns | x1.92 [1.76, 2.08] | x1.07 [1.07, 1.08] | **8% [7, 10]** |
-| T 320 -> 450 K | x3.62 [2.77, 4.79] | x1.67 [1.63, 1.71] | **25% [18, 37]** |
+| lag 1 -> 100 ns | x1.92 [1.76, 2.08] | x1.07 [1.07, 1.08] | 8% [7, 10] |
+| T 320 -> 450 K | x3.62 [2.77, 4.79] | x1.67 [1.63, 1.71] | 25% [18, 37] |
 
-So the under-sampling did not flatter mdCATH the way it hurt BBA: the lag
-conditioning really is close to absent there, and the interval is tight enough
-to say so. That is the interesting result, because the single-system runs reach
-79% on the same metric. What separates them is not the loss weighting -- see
-below, where equalizing it made things worse -- but that mdCATH asks one model
-to carry lag conditioning across 100 different proteins at two temperatures.
-The multi-system model does not learn it; the single-system models do.
+**These numbers do not mean what they appear to mean.** Both mdCATH
+checkpoints predate the autocast fix, and the diagnostic above applies to them
+directly. The zero-initialized lag projection
+`conditioning.scalars.lag.proj.weight` carries a norm of 0.475 in `mdcath100`
+and 1.136 in `mdcath100_v2`, against 11.42 in `bba_1fme_fixed` and 11.59 in
+`cln025` -- and exactly 0.000000 in the known-broken `bba_1fme`. That is the
+batch-8 signature described above: one step in 256 reaches the head, so it
+crawls to roughly a tenth of a trained value rather than sitting at zero.
+
+So the 8% is a property of a checkpoint whose lag head barely trained, not a
+property of multi-system training. Re-measuring it with 48 starts and a domain
+bootstrap made the interval tight, which is worth nothing when the estimand is
+the wrong model. **mdCATH has never been trained with a working trainer**, and
+the question of whether lag conditioning transfers across systems is therefore
+**unmeasured**, not answered. Answering it needs a retrain, ~5 hours on one
+GPU at the original settings.
+
+Check `lag.proj` before reading anything off a checkpoint from before
+2026-09-21.
 
 ---
 
