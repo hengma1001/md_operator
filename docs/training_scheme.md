@@ -382,9 +382,24 @@ and x2.51 (96). The 8-start values are the outliers in both cases.
 
 Nothing about the model changed; the earlier estimate was under-sampled and
 reported without an error bar. Use at least 48 start points, and quote the
-interval. The mdCATH figures of 8% and 9% in section 8 were measured the same
-way and have not been re-run -- treat them as unresolved rather than as
-measurements.
+interval.
+
+The mdCATH figures were re-run the same way, bootstrapping over domains rather
+than start points because domains are the unit of independence there, and they
+**hold**:
+
+| mdCATH, 10 held-out domains | MD | model | % of required |
+| --- | --- | --- | --- |
+| lag 1 -> 100 ns | x1.92 [1.76, 2.08] | x1.07 [1.07, 1.08] | **8% [7, 10]** |
+| T 320 -> 450 K | x3.62 [2.77, 4.79] | x1.67 [1.63, 1.71] | **25% [18, 37]** |
+
+So the under-sampling did not flatter mdCATH the way it hurt BBA: the lag
+conditioning really is close to absent there, and the interval is tight enough
+to say so. That is the interesting result, because the single-system runs reach
+79% on the same metric. What separates them is not the loss weighting -- see
+below, where equalizing it made things worse -- but that mdCATH asks one model
+to carry lag conditioning across 100 different proteins at two temperatures.
+The multi-system model does not learn it; the single-system models do.
 
 ---
 

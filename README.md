@@ -461,9 +461,13 @@ so it should never have been the only thing being watched.
   objective guarantees one would not appear with better statistics. Check this with
   `examples/eval_bba.py` before reading anything thermodynamic off a rollout.
 - **The lag response is partial** (79% on BBA, 95% CI 65-94%).
-- **Long rollouts compound their own error.** There is no energy function
-  pulling a generated frame back onto the physical manifold. `rollout` reports
-  bond drift and per-step displacement so divergence is visible; the bonded
+- **Long rollouts compound their own error, and half of them fail.** Of 8
+  chains run to 22.3 us at a 5 ns lag, 4 left the physical range (CA-RMSD to
+  native above 20 A), the earliest at 9.4 us, and 2 disintegrated entirely
+  (mean RMSD 102 and 132 A). Shorter testing does not see this: the routine
+  50-step rollouts cover 250 ns. There is no energy function pulling a
+  generated frame back onto the physical manifold. `rollout` reports bond
+  drift and per-step displacement so divergence is visible; the bonded
   auxiliary loss slows it but does not prevent it.
 - **Only positions are modelled.** Velocities, solvent and box are not, so the
   process being emulated is the position marginal of the real dynamics — which
