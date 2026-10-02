@@ -1,0 +1,346 @@
+# Model architecture
+
+What the network is, what each piece is for, and which parts are inherited
+rather than designed. Companion to
+[`training_scheme.md`](training_scheme.md), which covers the objective and the
+optimizer; this document stops at the forward pass.
+
+---
+
+## 1. What is being learned
+
+Not a trajectory, and not a force field, but a family of Markov transition
+kernels
+
+```
+G_tau : p(x_t) -> p(x_{t+tau})      represented as    p(x_{t+tau} | x_{t-(K-1)h..t}, tau, T)
+```
+
+One network covers the whole family because the lag `tau` is a continuous
+*input*, the same way a diffusion model's noise level is. Three consequences
+make this an operator rather than just a network:
+
+- **Discretization invariance in space.** Every layer is pointwise over atoms or
+  a kernel integral over them (attention with a learned pair bias). No layer has
+  a fixed atom count, so the same weights act on any system size.
+- **A continuous parameter family.** `tau` can be queried at values never
+  trained, so one model is the whole semigroup.
+- **Composition.** `G_{t1+t2}` should equal `G_{t2} . G_{t1}`;
+  `training.loss.SemigroupPenalty` can penalize the gap, and does not by default.
+
+The step is **sampled, not regressed**. MD at finite lag is stochastic, and the
+conditional mean `E[x_{t+tau} | x_t]` is not a physical structure — it is a blur
+over every basin reachable in `tau`. An L2-regressed emulator converges to that
+blur and then rolls out into it. So the model is generative: a conditional
+flow-matching model whose velocity field is the propagator.
+
+---
+
+## 2. End-to-end data flow
+
+Lab coordinates in, lab coordinates out. Everything between happens in a
+canonical frame.
+
+```
+history x[t-h], x[t]          (lab frame, Angstrom)
+      |
+      |  encode_window        superpose window onto x[t]; Kabsch onto reference
+      v
+state [B, A, 3K]              channel 0 = position, 1.. = backward differences
+      |                       positions / 16 A, differences / 4 A
+      v
+  +---------------------------------------------------+
+  |  MDPropagator:  D(y_noisy; sigma, state, tau, T)  |   <- EDM x0-predictor
+  +---------------------------------------------------+
+      ^                                       |
+      |  probability-flow ODE over sigma      |  y0_hat
+      |  (32 Heun steps, Karras rho=7)        v
+      +------------------- FlowOperator.sample
+      |
+      v
+y  [B, A, 3]                  the sampled target, canonical frame
+      |
+      |  decode_target        add to x[t] (displacement) or take directly
+      v                       then invert the canonical transform
+x[t+tau]                      (lab frame, up to a rigid motion)
+```
+
+`frames.py` owns both ends of that round trip deliberately. Inlining the
+arithmetic in the trainer and again in the rollout is how the two silently
+disagree; a sign error there would not crash, it would train an emulator that
+rolls out into nonsense.
+
+### The canonical frame, and what it costs
+
+`encode_window` does two superpositions:
+
+1. **Window superposition** — every history frame and the target are
+   Kabsch-superposed onto the *last* history frame. This removes global
+   tumbling, so the model learns conformational change rather than the solute
+   rotating in its box. Without it the 1 ns target RMS was 8.5 A instead of
+   1.95 A, almost all of it rotation.
+2. **Canonicalization** — the result is rigidly moved onto a reference
+   structure, giving a frame the network always sees the molecule in.
+
+The price is stated plainly in the module docstring: the generated trajectory
+lives in the frame of the structure it started from, with global rotation and
+translation projected out, so `decode_target` inverts `encode_window` only up to
+a rigid motion. That is the standard convention for an MD emulator.
+
+### Why this gives exact SE(3) equivariance
+
+The network is an ordinary coordinate transformer with no equivariant
+machinery. Equivariance comes from the sandwich: a Kabsch superposition onto the
+reference, the network, then the inverse transform. Because the superposition is
+itself equivariant, the composite is *exactly* equivariant whatever the network
+computes — not approximately, and not dependent on training. Verified to float32
+precision in `tests/test_equivariance.py`, including through a multi-step
+rollout.
+
+The usual alternative, random-rotation augmentation, buys approximate
+equivariance at the cost of spending model capacity on it. This buys exact
+equivariance for the cost of two Kabsch solves.
+
+---
+
+## 3. The backbone
+
+Three stages, atom -> token -> atom, which is the ESMFold2 all-atom diffusion
+denoiser's shape, preserved name-for-name so its pretrained weights load.
+
+```
+                      c_atom=128                     c_token=768, c_z=256
+  atom features  --->  AtomEncoder  --->  tokens  --->  DiffusionTransformer  --+
+  noisy target        3 SWA blocks       (scatter)         12 blocks            |
+  state, self-cond    4 heads                              16 heads             |
+       |                   |                                                    |
+       |  c_skip, q_skip   |                                      (gather)      v
+       +-------------------+------------------------------>  AtomDecoder  ---> update
+                                                              3 SWA blocks     [B,A,3]
+```
+
+**AtomEncoder.** Concatenates reference position, formal charge, mask, element
+one-hot and atom-name characters into `ATOM_FEATURE_DIM`, embeds to `c_atom`,
+then adds two coordinate contributions:
+
+- `coords_linear` is the pretrained 6-channel slot: the noisy target plus a
+  self-conditioning estimate.
+- `state_linear` is **new**, and carries the entire dependence on where the
+  system currently *is*. Its weight is `[128, 6]` for `history_len=2`, and it is
+  zero-initialized.
+
+Three sliding-window-attention blocks follow, with a window of 128 atoms, then
+atoms are mean-aggregated into tokens, one per residue, with masked atoms
+routed to a scratch row that is dropped, so padding never enters a token's
+mean.
+
+**Token transformer.** 12 blocks of attention with pair bias plus adaLN
+conditioning on `s`, over `c_token=768` with a `c_z=256` pair representation.
+This is 91% of the parameters.
+
+**AtomDecoder.** Broadcasts token features back to atoms, adds the encoder's
+skip connections, runs three more SWA blocks and reads out a `[B, A, 3]` update.
+
+### 3D RoPE on the reference conformer
+
+Atom attention is positioned by rotary embeddings built from `ref_pos` — the
+*reference conformer's* idealized local geometry — and `ref_space_uid`, one id
+per residue. So the rotary channels encode intra-residue spatial layout and
+residue separation, not the live simulation frame. This is what the pretrained
+weights expect, which is precisely why the live MD frame enters through the
+coordinate channels instead of being substituted here. `config.py` validates the
+frequency budget (`3 * n_spatial_per_axis + n_uid_pairs <= head_dim / 2`) and
+raises rather than silently truncating.
+
+---
+
+## 4. Conditioning: `s` and `z`
+
+Everything that is not a coordinate enters through two tensors.
+
+`z` is `[B, L, L, c_z]`, built from the trunk pair representation and an
+AF3-style relative position encoding. It depends on nothing that varies within a
+sampling ODE, so it is computed once and cached — it is the only `O(L^2 c_z)`
+tensor in the model, and the only superlinear cost.
+
+`s` is `[B, L, c_token]`, and is a **sum**. That is the whole design:
+
+```
+s  =  s_proj(norm(s_inputs))                      sequence / trunk identity
+   +  noise_proj(norm(fourier(0.25*ln(sigma/sigma_data))))    EDM noise level
+   +  scalars["flow_time"](2*t - 1)                flow time, centred
+   +  scalars["lag"](ln(tau / tau_ref))            <- the operator parameter
+   +  scalars["temperature"]((T - T_ref) / T_scale)
+   +  two residual transition blocks
+```
+
+Each continuous knob goes through the identical `ScalarConditioner`: fixed
+random Fourier features, LayerNorm, linear projection to `c_token`, added to
+`s`. Adding a new knob is one line, and all of them inherit the zero-init
+behaviour below.
+
+Two feature choices are load-bearing:
+
+- **The lag is logarithmic**, `ln(tau / tau_ref)`. Lags span decades and the
+  physics is roughly self-similar in `log tau` — the displacement distribution
+  widens smoothly with it in the diffusive regime — so interpolation between
+  trained lags is close to linear.
+- **The noise feature is `0.25*ln(sigma/sigma_data)` verbatim from upstream.**
+  Kept unchanged so warm-started weights see the input distribution they were
+  trained on.
+
+---
+
+## 5. EDM preconditioning
+
+The propagator is a denoiser, not a raw network. Input and output are both
+scaled so the network sees unit-variance inputs and predicts a residual at every
+noise level:
+
+```
+in:   r = y_noisy / sqrt(sigma^2 + sigma_data^2)
+
+out:  D(y; sigma) = [sigma_data^2 / (sigma_data^2 + sigma^2)] * y_noisy
+                  + [sigma_data * sigma / sqrt(sigma_data^2 + sigma^2)] * update
+```
+
+At small `sigma` the skip term dominates and the network only nudges; at large
+`sigma` the network supplies the whole answer. The output is masked by
+`ref_mask`, so padding atoms are exactly zero.
+
+`sigma_data` is the EDM data scale of the **target**, and it follows
+`config.target`: about 1 A for a displacement against the pretrained 16 A for a
+whole structure. Getting this wrong shifts the entire effective noise band —
+see `training_scheme.md` on the `ln sigma_data` shift.
+
+---
+
+## 6. Flow matching on top of an EDM denoiser
+
+`FlowOperator` wraps the propagator. Flow matching lives on the linear path
+`y_s = (1-s) y0 + s*eps` and wants a velocity `v = eps - y0`; the propagator is
+an `x0`-predictor. They are the same model under one change of variables:
+
+```
+y_s / (1 - s) = y0 + sigma*eps        with      sigma = s / (1 - s)
+
+y0_hat = D(y_s / (1-s); sigma)        v_hat = (y_s - y0_hat) / s
+```
+
+That identity is what lets a flow-matching objective train weights pretrained as
+an EDM denoiser, and the `1/s` factor is why velocity matching is a
+`1/s^2`-weighted `y0` regression.
+
+Sampling is a probability-flow ODE over `sigma` — Heun, 32 steps by default, on
+a Karras `rho=7` grid scaled by `sigma_data`. Two deliberate departures from the
+ESMFold2 sampler it derives from:
+
+- **No per-step rigid alignment and no per-step random augmentation.** Upstream
+  needs them because structure prediction generates an arbitrary global pose.
+  Here the pose is pinned by the conditioning frame; re-aligning would inject
+  exactly the pose noise canonicalization exists to remove.
+- **The sigma grid follows the target scale** rather than being hard-coded to a
+  whole-structure 16 A.
+
+`sample` takes a `guidance` hook, which is where sampling-time steric correction
+attaches. That turned out to matter: the same penalty in the training loss acts
+on the `x0` posterior mean, which is smooth, while clashes live in the sample.
+
+---
+
+## 7. Warm start, and why the heads are zero-initialized
+
+The backbone is the ESMFold2 denoiser name-for-name, so a released checkpoint
+loads into it unchanged: **350 tensors**, including the native flow-time head,
+whose upstream names are translated on the way in by `_UPSTREAM_ALIASES`. A
+flow-finetuned checkpoint therefore donates a *trained* flow-time embedding
+rather than leaving it to be relearned.
+
+This is the single most valuable design decision in the package. The hard,
+slow-to-learn part of this problem is all-atom protein stereochemistry, and
+those weights already contain it. What is left to learn is dynamics.
+
+Everything dynamical is added as zero-initialized heads:
+
+| fresh tensor group | tensors | what it is |
+| --- | --- | --- |
+| `conditioning.scalars.lag.*` | 5 | 2 Fourier buffers + LayerNorm + zero-init projection |
+| `conditioning.scalars.temperature.*` | 5 | same, when temperature conditioning is on |
+| `atom_encoder.state_linear.weight` | 1 | the whole dependence on current position |
+
+Eleven tensors, which is what the trainer reports at startup. Because the
+projections start at exactly zero, a warm-started model begins life reproducing
+the pretrained denoiser *exactly* and learns dynamics as a departure from that
+identity, rather than from a perturbed model. The trainer gives these heads a
+10x learning-rate multiplier to compensate for starting from zero.
+
+### Parameter budget
+
+| component | params | share |
+| --- | --- | --- |
+| token transformer | 120.4M | 91.3% |
+| conditioning `s` transitions | 7.1M | 5.4% |
+| atom encoder | 0.99M | 0.7% |
+| atom decoder | 0.94M | 0.7% |
+| conditioning `z` transitions | 0.79M | 0.6% |
+| `s_to_token` | 0.59M | 0.4% |
+| **scalar conditioners (new)** | **0.39M** | **0.3%** |
+| everything else | 0.68M | 0.5% |
+| **total** | **131.9M** | |
+
+The dynamics heads are 0.3% of the model. Whether lag conditioning works is
+decided by 0.4M parameters sitting on top of 131.5M pretrained ones, which is
+worth keeping in mind when reading the lag-response numbers: a very small part
+of the network carries the entire operator semantics, and when a trainer bug
+stopped its gradient the loss curve looked perfectly healthy.
+
+---
+
+## 8. Caching inside a sampling ODE
+
+Three things do not depend on the noise level, and a `cache` dict passed through
+`forward` memoizes them across the 32 ODE steps:
+
+- `z`, the pair representation — the only `O(L^2)` tensor
+- `c_base`, the atom-feature embedding
+- the RoPE `(cos, sin)` tables
+
+Nothing in the cache depends on `sigma`, `flow_t` or `tau`, so this is exact
+rather than an approximation.
+
+---
+
+## 9. Where this design is weak
+
+Honest limits that follow from the architecture rather than from training:
+
+- **Only positions are modelled.** No velocities, solvent or box. The emulated
+  process is the position marginal of the real dynamics, which is *not* Markovian
+  — it is approximated here by conditioning on a short history, with
+  `history_len=2` giving one finite-difference velocity channel.
+- **The canonical frame projects out global motion**, so rotational diffusion is
+  not available from a rollout even in principle.
+- **No energy function closes the loop.** Nothing pulls a generated frame back
+  onto the physical manifold, which is why raw samples clash and why long
+  rollouts can leave the physical range entirely.
+- **The reference conformer is baked into the positional encoding.** The model
+  is told which molecule it is propagating through `ref_pos`, `s_inputs` and
+  `z_trunk`; a system with no ESMFold2 cache falls back to `TopologyEncoder`,
+  which reconstructs residue identity and chain layout but not an evolutionary
+  profile. That is enough to specify *which* molecule, and far short of what a
+  fold-from-sequence model needs.
+
+---
+
+## Reading the code
+
+| file | contents |
+| --- | --- |
+| [`config.py`](../src/md_operator/config.py) | every shape, plus the operator semantics; validates the RoPE budget |
+| [`system.py`](../src/md_operator/system.py) | `SystemConditioning`: topology, trunk cache, reference structure |
+| [`frames.py`](../src/md_operator/frames.py) | canonicalization, window superposition, state features, decode |
+| [`model/propagator.py`](../src/md_operator/model/propagator.py) | `MDPropagator`, the encoder/decoder, warm-start loader |
+| [`model/conditioning.py`](../src/md_operator/model/conditioning.py) | `s` and `z`, the scalar conditioners, the topology fallback |
+| [`model/blocks.py`](../src/md_operator/model/blocks.py) | attention, 3D RoPE, transitions, `ScalarConditioner` |
+| [`model/flow.py`](../src/md_operator/model/flow.py) | flow matching, the sampling ODE, the guidance hook |
+| [`model/geometry.py`](../src/md_operator/model/geometry.py) | Kabsch, rigid transforms, RMSD; autocast-disabled where needed |

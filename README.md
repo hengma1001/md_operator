@@ -172,6 +172,10 @@ of its gaps are engineering rather than structural.
 an accelerator exists for -- independent configurations per unit compute --
 against real MD on the same GPU, and explains why the favourable ratio there
 should not be quoted on its own.
+[`docs/architecture.md`](docs/architecture.md) is the forward pass: the
+canonical-frame round trip, the atom/token/atom backbone, how the lag enters
+`s`, the EDM preconditioning, and which 0.2M of the 131.9M parameters carry the
+operator semantics.
 
 **SE(3) equivariance by canonicalization, not by architecture.** The backbone is
 an ordinary coordinate transformer. Rather than rebuild it as an equivariant
