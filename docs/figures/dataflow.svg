@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 596" width="880" height="596"
+     font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#44464d"/>
+    </marker>
+    <marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#9a6a00"/>
+    </marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a8d96"/>
+    </marker>
+  </defs>
+
+  <rect width="880" height="596" fill="#fbfbfc"/>
+  <text x="56" y="32" font-size="17" font-weight="700" fill="#1c1e22">Data flow: lab coordinates in, lab coordinates out</text>
+
+  <!-- lanes -->
+  <rect x="56" y="52" width="800" height="150" rx="8" fill="#f1f3f7" stroke="#dcdfe6"/>
+  <rect x="56" y="214" width="800" height="232" rx="8" fill="#fdf6e9" stroke="#eccf94"/>
+  <rect x="56" y="458" width="800" height="110" rx="8" fill="#f1f3f7" stroke="#dcdfe6"/>
+  <text x="104" y="72" font-size="12" font-weight="600" fill="#6b7280" letter-spacing="0.6">LAB FRAME</text>
+  <text x="104" y="234" font-size="12" font-weight="600" fill="#8a6300" letter-spacing="0.6">CANONICAL FRAME</text>
+  <text x="104" y="478" font-size="12" font-weight="600" fill="#6b7280" letter-spacing="0.6">LAB FRAME</text>
+
+  <!-- input -->
+  <rect x="90" y="94" width="206" height="62" rx="7" fill="#fff" stroke="#b9bec9"/>
+  <text x="193" y="119" font-size="14" font-weight="600" text-anchor="middle" fill="#1c1e22">history</text>
+  <text x="193" y="140" font-size="12.5" text-anchor="middle" fill="#5c6270">x[t-h], x[t]   [B, K, A, 3]</text>
+
+  <!-- encode_window -->
+  <rect x="348" y="86" width="244" height="78" rx="7" fill="#fff" stroke="#b9bec9"/>
+  <text x="470" y="109" font-size="14" font-weight="600" text-anchor="middle" fill="#1c1e22">encode_window</text>
+  <text x="470" y="129" font-size="12" text-anchor="middle" fill="#5c6270">1. superpose window onto x[t]</text>
+  <text x="470" y="147" font-size="12" text-anchor="middle" fill="#5c6270">2. Kabsch onto reference</text>
+  <line x1="296" y1="125" x2="344" y2="125" stroke="#44464d" stroke-width="1.6" marker-end="url(#a)"/>
+
+  <!-- target -->
+  <rect x="644" y="94" width="184" height="62" rx="7" fill="#fff" stroke="#b9bec9" stroke-dasharray="4 3"/>
+  <text x="736" y="118" font-size="13.5" font-weight="600" text-anchor="middle" fill="#1c1e22">target x[t+tau]</text>
+  <text x="736" y="139" font-size="11.5" text-anchor="middle" fill="#5c6270">training only</text>
+  <line x1="640" y1="125" x2="596" y2="125" stroke="#44464d" stroke-width="1.6" marker-end="url(#a)"/>
+
+  <!-- ODE loop, above the two canonical boxes -->
+  <path d="M 744 274 C 744 240 486 240 486 274" fill="none" stroke="#9a6a00" stroke-width="1.6" marker-end="url(#al)"/>
+  <text x="615" y="246" font-size="12" font-weight="600" text-anchor="middle" fill="#8a6300">32 ODE steps</text>
+
+  <!-- state -->
+  <rect x="90" y="286" width="230" height="88" rx="7" fill="#fff" stroke="#d9b45e"/>
+  <text x="205" y="310" font-size="14" font-weight="600" text-anchor="middle" fill="#1c1e22">state  [B, A, 3K]</text>
+  <text x="205" y="331" font-size="12" text-anchor="middle" fill="#5c6270">ch 0: position / 16 A</text>
+  <text x="205" y="349" font-size="12" text-anchor="middle" fill="#5c6270">ch 1..: differences / 4 A</text>
+  <text x="205" y="367" font-size="11.5" text-anchor="middle" fill="#8a6300">finite-difference velocity</text>
+  <line x1="416" y1="168" x2="262" y2="282" stroke="#9a6a00" stroke-width="1.6" marker-end="url(#al)"/>
+
+  <!-- propagator -->
+  <rect x="360" y="274" width="252" height="112" rx="7" fill="#fff" stroke="#d9b45e" stroke-width="1.8"/>
+  <text x="486" y="299" font-size="14.5" font-weight="700" text-anchor="middle" fill="#1c1e22">MDPropagator</text>
+  <text x="486" y="320" font-size="12.5" text-anchor="middle" fill="#5c6270">D(y_noisy; sigma, state, tau, T)</text>
+  <text x="486" y="340" font-size="12" text-anchor="middle" fill="#5c6270">EDM x0-predictor</text>
+  <line x1="384" y1="352" x2="588" y2="352" stroke="#e4e6ec"/>
+  <text x="486" y="371" font-size="11.5" text-anchor="middle" fill="#8a6300">backbone: model_backbone.svg</text>
+  <line x1="324" y1="324" x2="356" y2="324" stroke="#9a6a00" stroke-width="1.6" marker-end="url(#al)"/>
+
+  <!-- flow operator -->
+  <rect x="648" y="274" width="180" height="112" rx="7" fill="#fff" stroke="#d9b45e"/>
+  <text x="738" y="298" font-size="14" font-weight="600" text-anchor="middle" fill="#1c1e22">FlowOperator</text>
+  <text x="738" y="318" font-size="12" text-anchor="middle" fill="#5c6270">probability-flow ODE</text>
+  <text x="738" y="336" font-size="12" text-anchor="middle" fill="#5c6270">Heun, Karras rho=7</text>
+  <text x="738" y="355" font-size="12" text-anchor="middle" fill="#5c6270">sigma = s/(1-s)</text>
+  <text x="738" y="374" font-size="11.5" text-anchor="middle" fill="#8a6300">guidance hook</text>
+  <line x1="616" y1="330" x2="644" y2="330" stroke="#9a6a00" stroke-width="1.6" marker-end="url(#al)"/>
+
+  <!-- sampled y -->
+  <rect x="360" y="402" width="252" height="40" rx="7" fill="#fff" stroke="#d9b45e"/>
+  <text x="486" y="427" font-size="13" text-anchor="middle" fill="#1c1e22">y  [B, A, 3]   sampled target</text>
+  <path d="M 738 390 C 738 414 660 422 616 422" fill="none" stroke="#9a6a00" stroke-width="1.6" marker-end="url(#al)"/>
+
+  <!-- decode -->
+  <rect x="348" y="486" width="244" height="58" rx="7" fill="#fff" stroke="#b9bec9"/>
+  <text x="470" y="509" font-size="14" font-weight="600" text-anchor="middle" fill="#1c1e22">decode_target</text>
+  <text x="470" y="529" font-size="12" text-anchor="middle" fill="#5c6270">add to x[t], invert the transform</text>
+  <line x1="486" y1="446" x2="486" y2="482" stroke="#44464d" stroke-width="1.6" marker-end="url(#a)"/>
+
+  <rect x="90" y="492" width="206" height="46" rx="7" fill="#fff" stroke="#b9bec9"/>
+  <text x="193" y="514" font-size="14" font-weight="600" text-anchor="middle" fill="#1c1e22">x[t+tau]</text>
+  <text x="193" y="532" font-size="11.5" text-anchor="middle" fill="#5c6270">up to a rigid motion</text>
+  <line x1="344" y1="515" x2="300" y2="515" stroke="#44464d" stroke-width="1.6" marker-end="url(#a)"/>
+
+  <!-- rollout feedback, in the left gutter -->
+  <path d="M 90 515 L 28 515 L 28 125 L 86 125" fill="none" stroke="#8a8d96" stroke-width="1.4"
+        stroke-dasharray="5 4" marker-end="url(#ag)"/>
+  <text x="42" y="320" font-size="11.5" fill="#6b7280" text-anchor="middle"
+        transform="rotate(-90 42 320)">rollout: feed back as history</text>
+</svg>

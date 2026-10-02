@@ -41,28 +41,13 @@ flow-matching model whose velocity field is the propagator.
 Lab coordinates in, lab coordinates out. Everything between happens in a
 canonical frame.
 
+![Data flow from lab coordinates through the canonical frame and back](figures/dataflow.svg)
+
+The same path in text, for a terminal:
+
 ```
-history x[t-h], x[t]          (lab frame, Angstrom)
-      |
-      |  encode_window        superpose window onto x[t]; Kabsch onto reference
-      v
-state [B, A, 3K]              channel 0 = position, 1.. = backward differences
-      |                       positions / 16 A, differences / 4 A
-      v
-  +---------------------------------------------------+
-  |  MDPropagator:  D(y_noisy; sigma, state, tau, T)  |   <- EDM x0-predictor
-  +---------------------------------------------------+
-      ^                                       |
-      |  probability-flow ODE over sigma      |  y0_hat
-      |  (32 Heun steps, Karras rho=7)        v
-      +------------------- FlowOperator.sample
-      |
-      v
-y  [B, A, 3]                  the sampled target, canonical frame
-      |
-      |  decode_target        add to x[t] (displacement) or take directly
-      v                       then invert the canonical transform
-x[t+tau]                      (lab frame, up to a rigid motion)
+history --> encode_window --> state --> [ MDPropagator <-> FlowOperator ODE ] --> y --> decode_target --> x[t+tau]
+          (superpose + Kabsch)                     32 Heun steps                    (invert the transform)
 ```
 
 `frames.py` owns both ends of that round trip deliberately. Inlining the
@@ -108,16 +93,7 @@ equivariance for the cost of two Kabsch solves.
 Three stages, atom -> token -> atom, which is the ESMFold2 all-atom diffusion
 denoiser's shape, preserved name-for-name so its pretrained weights load.
 
-```
-                      c_atom=128                     c_token=768, c_z=256
-  atom features  --->  AtomEncoder  --->  tokens  --->  DiffusionTransformer  --+
-  noisy target        3 SWA blocks       (scatter)         12 blocks            |
-  state, self-cond    4 heads                              16 heads             |
-       |                   |                                                    |
-       |  c_skip, q_skip   |                                      (gather)      v
-       +-------------------+------------------------------>  AtomDecoder  ---> update
-                                                              3 SWA blocks     [B,A,3]
-```
+![Atom-token-atom backbone with conditioning and EDM preconditioning](figures/model_backbone.svg)
 
 **AtomEncoder.** Concatenates reference position, formal charge, mask, element
 one-hot and atom-name characters into `ATOM_FEATURE_DIM`, embeds to `c_atom`,
@@ -344,3 +320,8 @@ Honest limits that follow from the architecture rather than from training:
 | [`model/blocks.py`](../src/md_operator/model/blocks.py) | attention, 3D RoPE, transitions, `ScalarConditioner` |
 | [`model/flow.py`](../src/md_operator/model/flow.py) | flow matching, the sampling ODE, the guidance hook |
 | [`model/geometry.py`](../src/md_operator/model/geometry.py) | Kabsch, rigid transforms, RMSD; autocast-disabled where needed |
+
+The two figures are hand-authored SVG in [`figures/`](figures/) -- the SVG is the
+source, there is no generation script to drift out of date. Edit and re-render
+with any SVG tool; the numbers in them come from `MDOperatorConfig` defaults and
+a parameter count of `MDPropagator()`.

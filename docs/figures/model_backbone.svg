@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 690" width="1040" height="690"
+     font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#44464d"/>
+    </marker>
+    <marker id="bc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2a6a9a"/>
+    </marker>
+    <marker id="bg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a8d96"/>
+    </marker>
+    <marker id="bn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1c7a52"/>
+    </marker>
+  </defs>
+
+  <rect width="1040" height="690" fill="#fbfbfc"/>
+  <text x="56" y="30" font-size="17" font-weight="700" fill="#1c1e22">Backbone: atom &#8594; token &#8594; atom, on the ESMFold2 denoiser</text>
+
+  <!-- conditioning panel -->
+  <rect x="56" y="48" width="928" height="140" rx="8" fill="#eef5fa" stroke="#b6d4e8"/>
+  <text x="76" y="68" font-size="12" font-weight="600" fill="#215c86" letter-spacing="0.6">CONDITIONING &#8212; everything that is not a coordinate</text>
+
+  <rect x="76" y="78" width="596" height="96" rx="7" fill="#fff" stroke="#9cc3dd"/>
+  <text x="90" y="98" font-size="13.5" font-weight="700" fill="#1c1e22">s  [B, L, 768]</text>
+  <text x="210" y="98" font-size="11.5" fill="#5c6270">an additive sum &#8212; one line per knob</text>
+  <text x="90" y="118" font-size="12" fill="#5c6270">s_proj(sequence / trunk)  +  noise_proj(fourier(0.25&#183;ln &#963;/&#963;_data))</text>
+  <text x="90" y="137" font-size="12" fill="#5c6270">+  flow_time(2t&#8722;1)  +</text>
+  <text x="228" y="137" font-size="12" font-weight="700" fill="#1c7a52">lag(ln &#964;/&#964;_ref)</text>
+  <text x="352" y="137" font-size="12" fill="#5c6270">+</text>
+  <text x="368" y="137" font-size="12" font-weight="700" fill="#1c7a52">temperature((T&#8722;T_ref)/100)</text>
+  <text x="90" y="160" font-size="12" fill="#5c6270">+  2 residual transition blocks</text>
+
+  <rect x="692" y="78" width="272" height="96" rx="7" fill="#fff" stroke="#9cc3dd"/>
+  <text x="706" y="98" font-size="13.5" font-weight="700" fill="#1c1e22">z  [B, L, L, 256]</text>
+  <text x="706" y="119" font-size="12" fill="#5c6270">trunk pair  +  relative position</text>
+  <text x="706" y="138" font-size="12" fill="#5c6270">the only O(L&#178;) tensor</text>
+  <text x="706" y="160" font-size="11.5" font-weight="600" fill="#215c86">cached across the whole ODE</text>
+
+  <!-- inputs -->
+  <text x="56" y="244" font-size="12" font-weight="600" fill="#6b7280" letter-spacing="0.6">PER-ATOM INPUTS</text>
+  <rect x="56" y="256" width="156" height="48" rx="6" fill="#fff" stroke="#b9bec9"/>
+  <text x="134" y="275" font-size="12" font-weight="600" text-anchor="middle" fill="#1c1e22">atom features</text>
+  <text x="134" y="292" font-size="11" text-anchor="middle" fill="#5c6270">element, charge, name</text>
+
+  <rect x="56" y="316" width="156" height="48" rx="6" fill="#fff" stroke="#b9bec9"/>
+  <text x="134" y="335" font-size="12" font-weight="600" text-anchor="middle" fill="#1c1e22">coords_linear</text>
+  <text x="134" y="352" font-size="11" text-anchor="middle" fill="#5c6270">noisy y + self-cond (6 ch)</text>
+
+  <rect x="56" y="376" width="156" height="52" rx="6" fill="#fff" stroke="#6fae8e" stroke-width="1.6"/>
+  <text x="134" y="394" font-size="12" font-weight="700" text-anchor="middle" fill="#115c3e">state_linear</text>
+  <text x="134" y="410" font-size="11" text-anchor="middle" fill="#1c7a52">[128, 6]  zero-init</text>
+  <text x="134" y="423" font-size="10.5" text-anchor="middle" fill="#5c6270">all position dependence</text>
+
+  <!-- atom encoder -->
+  <rect x="252" y="252" width="176" height="180" rx="7" fill="#fff" stroke="#b9bec9" stroke-width="1.6"/>
+  <text x="340" y="276" font-size="14" font-weight="700" text-anchor="middle" fill="#1c1e22">AtomEncoder</text>
+  <text x="340" y="297" font-size="12" text-anchor="middle" fill="#5c6270">c_atom = 128</text>
+  <text x="340" y="316" font-size="12" text-anchor="middle" fill="#5c6270">3 SWA blocks, 4 heads</text>
+  <text x="340" y="335" font-size="12" text-anchor="middle" fill="#5c6270">window 128 atoms</text>
+  <line x1="272" y1="350" x2="408" y2="350" stroke="#e4e6ec"/>
+  <text x="340" y="370" font-size="11.5" text-anchor="middle" fill="#5c6270">3D RoPE from the</text>
+  <text x="340" y="386" font-size="11.5" text-anchor="middle" fill="#5c6270">reference conformer</text>
+  <text x="340" y="414" font-size="11.5" font-weight="600" text-anchor="middle" fill="#6b7280">0.99M &#183; 0.7%</text>
+
+  <line x1="216" y1="280" x2="248" y2="300" stroke="#44464d" stroke-width="1.5" marker-end="url(#b)"/>
+  <line x1="216" y1="340" x2="248" y2="340" stroke="#44464d" stroke-width="1.5" marker-end="url(#b)"/>
+  <line x1="216" y1="400" x2="248" y2="378" stroke="#1c7a52" stroke-width="1.6" marker-end="url(#bn)"/>
+
+  <!-- scatter -->
+  <line x1="432" y1="342" x2="492" y2="342" stroke="#44464d" stroke-width="1.6" marker-end="url(#b)"/>
+  <text x="462" y="330" font-size="11" text-anchor="middle" fill="#5c6270">mean</text>
+  <text x="462" y="362" font-size="11" text-anchor="middle" fill="#5c6270">pool</text>
+
+  <!-- token transformer -->
+  <rect x="496" y="236" width="236" height="212" rx="7" fill="#fff" stroke="#8a8f99" stroke-width="2.4"/>
+  <text x="614" y="262" font-size="15" font-weight="700" text-anchor="middle" fill="#1c1e22">DiffusionTransformer</text>
+  <text x="614" y="284" font-size="12.5" text-anchor="middle" fill="#5c6270">c_token = 768,  c_z = 256</text>
+  <text x="614" y="304" font-size="12.5" text-anchor="middle" fill="#5c6270">12 blocks, 16 heads</text>
+  <line x1="516" y1="320" x2="712" y2="320" stroke="#e4e6ec"/>
+  <text x="614" y="340" font-size="12" text-anchor="middle" fill="#5c6270">attention + pair bias (z)</text>
+  <text x="614" y="359" font-size="12" text-anchor="middle" fill="#5c6270">adaLN conditioning (s)</text>
+  <rect x="528" y="378" width="172" height="30" rx="5" fill="#f3f4f7" stroke="#d6d9e0"/>
+  <text x="614" y="398" font-size="12" font-weight="700" text-anchor="middle" fill="#1c1e22">120.4M &#183; 91.3%</text>
+  <text x="614" y="428" font-size="11" text-anchor="middle" fill="#8a8d96">where almost all the capacity is</text>
+
+  <!-- conditioning arrows down -->
+  <line x1="374" y1="178" x2="540" y2="232" stroke="#2a6a9a" stroke-width="1.6" marker-end="url(#bc)"/>
+  <text x="432" y="200" font-size="12" font-weight="700" fill="#215c86">s</text>
+  <line x1="828" y1="178" x2="700" y2="232" stroke="#2a6a9a" stroke-width="1.6" marker-end="url(#bc)"/>
+  <text x="784" y="200" font-size="12" font-weight="700" fill="#215c86">z</text>
+
+  <!-- gather -->
+  <line x1="736" y1="342" x2="796" y2="342" stroke="#44464d" stroke-width="1.6" marker-end="url(#b)"/>
+  <text x="766" y="330" font-size="11" text-anchor="middle" fill="#5c6270">broad-</text>
+  <text x="766" y="362" font-size="11" text-anchor="middle" fill="#5c6270">cast</text>
+
+  <!-- atom decoder -->
+  <rect x="800" y="252" width="176" height="180" rx="7" fill="#fff" stroke="#b9bec9" stroke-width="1.6"/>
+  <text x="888" y="276" font-size="14" font-weight="700" text-anchor="middle" fill="#1c1e22">AtomDecoder</text>
+  <text x="888" y="297" font-size="12" text-anchor="middle" fill="#5c6270">c_atom = 128</text>
+  <text x="888" y="316" font-size="12" text-anchor="middle" fill="#5c6270">3 SWA blocks, 4 heads</text>
+  <line x1="820" y1="332" x2="956" y2="332" stroke="#e4e6ec"/>
+  <text x="888" y="352" font-size="11.5" text-anchor="middle" fill="#5c6270">+ encoder skips</text>
+  <text x="888" y="371" font-size="11.5" text-anchor="middle" fill="#5c6270">LayerNorm &#8594; linear</text>
+  <text x="888" y="414" font-size="11.5" font-weight="600" text-anchor="middle" fill="#6b7280">0.94M &#183; 0.7%</text>
+
+  <!-- skip connection -->
+  <path d="M 340 436 C 340 506 700 506 764 440 L 792 412" fill="none" stroke="#8a8d96" stroke-width="1.5"
+        stroke-dasharray="5 4" marker-end="url(#bg)"/>
+  <text x="540" y="500" font-size="11.5" text-anchor="middle" fill="#6b7280">skip connections: atom features q, conditioning c, RoPE tables</text>
+
+  <!-- output -->
+  <rect x="800" y="548" width="176" height="44" rx="6" fill="#fff" stroke="#b9bec9"/>
+  <text x="888" y="567" font-size="12.5" font-weight="600" text-anchor="middle" fill="#1c1e22">update  [B, A, 3]</text>
+  <text x="888" y="584" font-size="11" text-anchor="middle" fill="#5c6270">a residual, not the answer</text>
+  <line x1="888" y1="436" x2="888" y2="544" stroke="#44464d" stroke-width="1.5" marker-end="url(#b)"/>
+
+  <!-- EDM preconditioning band -->
+  <rect x="56" y="548" width="712" height="112" rx="8" fill="#f6f3f8" stroke="#d6cfe2"/>
+  <text x="76" y="570" font-size="12" font-weight="600" fill="#5b4a7a" letter-spacing="0.6">EDM PRECONDITIONING &#8212; wraps the whole backbone</text>
+  <text x="76" y="596" font-size="12.5" fill="#3f3356">in:   r = y_noisy / &#8730;(&#963;&#178; + &#963;_data&#178;)</text>
+  <text x="76" y="621" font-size="12.5" fill="#3f3356">out:  D(y;&#963;) = [&#963;_data&#178;/(&#963;_data&#178;+&#963;&#178;)]&#183;y_noisy  +  [&#963;_data&#183;&#963;/&#8730;(&#963;_data&#178;+&#963;&#178;)]&#183;update</text>
+  <text x="76" y="646" font-size="11.5" fill="#6b5e85">small &#963;: the skip term dominates and the network only nudges. large &#963;: the network supplies the answer.</text>
+</svg>
