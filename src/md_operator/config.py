@@ -45,6 +45,21 @@ class MDOperatorConfig:
     uid_rope_base_frequency: float = 10000.0
 
     # --- what the operator predicts ------------------------------------------
+    #: Insert a Fourier neural operator layer between the token transformer and
+    #: the atom decoder. Off by default: it adds parameters the pretrained
+    #: denoiser cannot supply, so a checkpoint trained without it will not load
+    #: into a model built with it. Zero-initialized when on, so a warm start
+    #: still begins as the pretrained function.
+    fno_layer: bool = False
+    #: Retained low Fourier modes along the residue axis. Fixed count is what
+    #: makes the layer resolution-independent: the same kernel acts on a
+    #: 40-residue domain and a 100-residue one.
+    fno_modes: int = 16
+    #: Channel width the layer lifts to. The complex weight is
+    #: ``[modes, width, width]``, so this is what keeps it at 0.7M parameters
+    #: rather than 18.9M at the full token width.
+    fno_width: int = 128
+
     #: ``"displacement"`` predicts ``x(t+tau) - x(t)`` in the canonical frame and
     #: ``"absolute"`` predicts ``x(t+tau)`` itself. Displacement is the right
     #: default: it makes the short-lag limit a near-zero target (so the model does
@@ -130,6 +145,11 @@ class MDOperatorConfig:
             self.sigma_data = 1.0 if self.target == "displacement" else 16.0
         if self.sigma_data <= 0:
             raise ValueError(f"sigma_data must be positive, got {self.sigma_data}")
+        if self.fno_layer:
+            if self.fno_modes < 1:
+                raise ValueError(f"fno_modes must be at least 1, got {self.fno_modes}")
+            if self.fno_width < 1:
+                raise ValueError(f"fno_width must be at least 1, got {self.fno_width}")
         if self.c_token % self.token_num_heads:
             raise ValueError("c_token must be divisible by token_num_heads")
         if self.c_atom % self.atom_num_heads:

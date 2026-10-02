@@ -47,6 +47,7 @@ __all__ = [
     "SWAAtomBlock",
     "SWAAtomTransformer",
     "ScalarConditioner",
+    "SpectralMixing",
     "SwiGLUFFN",
     "TransitionLayer",
     "build_3d_rope",
@@ -244,6 +245,91 @@ class ScalarConditioner(nn.Module):
     def forward(self, value: Tensor) -> Tensor:
         """``[B]`` scalars -> ``[B, c_s]``."""
         return self.proj(self.norm(self.fourier(value)))
+
+
+class SpectralMixing(nn.Module):
+    """A Fourier neural operator layer over the token (residue) axis.
+
+    Lift to a narrow width, mix channels independently in each retained Fourier
+    mode, transform back, and add the result as a residual. Alongside attention
+    this contributes a *global* receptive field along the chain at
+    ``O(L log L)`` rather than ``O(L^2)``, and it is the one place in the model
+    where resolution independence is explicit rather than incidental: a fixed
+    number of low modes means the same learned kernel acts on a 40-residue
+    domain and a 100-residue one.
+
+    Three details are load-bearing.
+
+    **Width.** The complex weight is ``[modes, width, width]``. At the token
+    width of 768 and 16 modes that is 18.9M parameters, 14% of the model, for
+    one layer. Lifting to ``width`` first costs 0.7M instead, and lifting is
+    standard FNO practice anyway.
+
+    **Padding.** A protein chain is not periodic, but the DFT assumes it is, so
+    the N- and C-termini would be treated as neighbours. The sequence is
+    zero-padded to twice its length before the transform and cropped after,
+    which is the same trick the autocorrelation estimator in
+    :mod:`md_operator.kinetics` uses against circular wraparound.
+
+    **Precision.** The transform runs with autocast disabled. Under bf16 cuFFT
+    dispatches to ComplexHalf, which PyTorch itself flags as experimental; the
+    same reasoning keeps ``kabsch`` out of autocast.
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        *,
+        width: int = 128,
+        n_modes: int = 16,
+        eps: float = LAYER_NORM_EPS,
+        zero_init: bool = True,
+    ) -> None:
+        super().__init__()
+        if n_modes < 1:
+            raise ValueError(f"n_modes must be at least 1, got {n_modes}")
+        if width < 1:
+            raise ValueError(f"width must be at least 1, got {width}")
+        self.n_modes = n_modes
+        self.width = width
+        self.norm = nn.LayerNorm(d_model, eps=eps)
+        self.lift = nn.Linear(d_model, width, bias=False)
+        # complex weights held as a trailing real/imaginary pair so that the
+        # tensor is ordinary float32 and loads, saves and clips like any other
+        self.spectral_weight = nn.Parameter(torch.zeros(n_modes, width, width, 2))
+        self.local = nn.Linear(width, width, bias=False)
+        self.project = nn.Linear(width, d_model, bias=False)
+        if zero_init:
+            # the block contributes exactly nothing at step 0, so a warm-started
+            # model still reproduces the pretrained function
+            nn.init.zeros_(self.project.weight)
+        else:
+            nn.init.normal_(self.spectral_weight, std=width**-0.5)
+
+    def forward(self, x: Tensor, mask: Tensor | None = None) -> Tensor:
+        """``[B, L, d_model]`` -> ``[B, L, d_model]`` residual update."""
+        h = self.norm(x)
+        if mask is not None:
+            h = h * mask.unsqueeze(-1).to(h.dtype)
+        h = self.lift(h)
+        local = self.local(h)
+
+        n = h.shape[1]
+        with torch.autocast(device_type=h.device.type, enabled=False):
+            hf = h.float()
+            # pad to 2L so the implied periodicity does not join the two termini
+            padded = torch.nn.functional.pad(hf, (0, 0, 0, n))
+            freq = torch.fft.rfft(padded, dim=1)
+            modes = min(self.n_modes, freq.shape[1])
+            weight = torch.view_as_complex(self.spectral_weight.float())[:modes]
+            mixed = torch.zeros_like(freq)
+            mixed[:, :modes] = torch.einsum("blc,lcd->bld", freq[:, :modes], weight)
+            spectral = torch.fft.irfft(mixed, n=2 * n, dim=1)[:, :n]
+
+        out = self.project(local + spectral.to(local.dtype))
+        if mask is not None:
+            out = out * mask.unsqueeze(-1).to(out.dtype)
+        return out
 
 
 class SwiGLUFFN(nn.Module):

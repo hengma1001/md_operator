@@ -23,6 +23,8 @@ Two optional terms sit on top:
 
 from __future__ import annotations
 
+import contextlib
+
 from dataclasses import dataclass
 
 import torch
@@ -137,6 +139,14 @@ class LossConfig:
     #: Measured on Chignolin at weight 2.0 from step 0: gradient norm 51 against
     #: a clip of 1.0 and RMSE 2.87 A at step 350, where the baseline was 1.80 A.
     semigroup_warmup_steps: int = 0
+    #: Differentiate the *composed* branch too, rather than treating it as a
+    #: fixed target under ``no_grad``. The cheap version does not work: both
+    #: branches are the same network, so inflating displacements to raise the
+    #: direct step raises the composed one as well, there is no fixed point, and
+    #: the measured gap grows from ~45% to ~145% while being penalized. Costs
+    #: roughly 3x the penalty (8 more retained forwards) but makes the gradient
+    #: the actual derivative of the gap with respect to the weights.
+    semigroup_differentiate_both: bool = True
 
     def __post_init__(self) -> None:
         if self.weighting not in WEIGHTINGS:
@@ -211,7 +221,11 @@ class OperatorFlowLoss(nn.Module):
         super().__init__()
         self.config = config
         self.loss_config = loss_config or LossConfig()
-        self.semigroup = SemigroupPenalty(config, steps=self.loss_config.semigroup_steps)
+        self.semigroup = SemigroupPenalty(
+            config,
+            steps=self.loss_config.semigroup_steps,
+            differentiate_both=self.loss_config.semigroup_differentiate_both,
+        )
         #: Training step, set by the trainer. Only the semigroup warmup reads it.
         self.step = 0
         # the exclusion mask depends only on connectivity, so build it once per
@@ -347,10 +361,11 @@ class SemigroupPenalty(nn.Module):
     quantity on a trained model, and on both trained systems it reads 6-13%.
     """
 
-    def __init__(self, config: MDOperatorConfig, steps: int = 4) -> None:
+    def __init__(self, config: MDOperatorConfig, steps: int = 4, differentiate_both: bool = True) -> None:
         super().__init__()
         self.config = config
         self.steps = steps
+        self.differentiate_both = differentiate_both
 
     def _euler_sample(self, flow: FlowOperator, system, state, lag_ps, temperature_k, grad: bool) -> Tensor:
         """A short deterministic ODE solve, optionally differentiable."""
@@ -410,17 +425,20 @@ class SemigroupPenalty(nn.Module):
         state, _, transform = encode_window(history, None, mask, cfg, system.reference_xyz)
         direct = self._euler_sample(flow, system, state, lag, temp, grad=True)
 
-        # Composed path: two half-lag steps, no gradient -- it is the reference,
-        # and differentiating through both branches doubles the cost for a target
-        # that should be treated as fixed within the step.
+        # Composed path: two half-lag steps. Whether it carries gradient is the
+        # whole question -- see LossConfig.semigroup_differentiate_both. Holding
+        # it fixed is cheaper and is what the original version did, but both
+        # branches share weights, so a fixed target is a target that moves the
+        # moment the weights update.
         half = lag * 0.5
-        with torch.no_grad():
+        grad = self.differentiate_both
+        with contextlib.nullcontext() if grad else torch.no_grad():
             mid_state, _, mid_transform = encode_window(history, None, mask, cfg, system.reference_xyz)
-            y_mid = self._euler_sample(flow, system, mid_state, half, temp, grad=False)
+            y_mid = self._euler_sample(flow, system, mid_state, half, temp, grad=grad)
             x_mid = decode_target(y_mid, history, mid_transform, mask, cfg)
             hist2 = torch.cat([history[:, 1:], x_mid.unsqueeze(1)], dim=1)
             state2, _, transform2 = encode_window(hist2, None, mask, cfg, system.reference_xyz)
-            y_end = self._euler_sample(flow, system, state2, half, temp, grad=False)
+            y_end = self._euler_sample(flow, system, state2, half, temp, grad=grad)
             x_end = decode_target(y_end, hist2, transform2, mask, cfg)
             composed = x_end - history[:, -1]
 

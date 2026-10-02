@@ -114,8 +114,55 @@ mean.
 conditioning on `s`, over `c_token=768` with a `c_z=256` pair representation.
 This is 91% of the parameters.
 
+**Optional Fourier layer.** With `fno_layer=True` a single FNO block sits
+between the token transformer and the decoder, as a residual on `a_tok`. See
+section 3.1.
+
 **AtomDecoder.** Broadcasts token features back to atoms, adds the encoder's
 skip connections, runs three more SWA blocks and reads out a `[B, A, 3]` update.
+
+### 3.1 The Fourier layer
+
+Attention mixes tokens pairwise at `O(L^2)`. A Fourier neural operator layer
+mixes them globally at `O(L log L)` by multiplying in the frequency domain
+along the residue axis, and it is the one place in this model where
+discretization invariance is *explicit* rather than a property of the layers
+happening to be pointwise: a fixed count of retained low modes means the same
+learned kernel acts on a 40-residue domain and a 100-residue one.
+
+```
+a_tok -> LayerNorm -> lift to 128 -> zero-pad to 2L -> rFFT
+                                        |
+                        keep 16 low modes, mix channels per mode
+                                        |
+         <- project to 768 <- + local <- irFFT, crop to L
+```
+
+Four details are load-bearing, and three of them are about not breaking
+something that already works.
+
+* **Lift before mixing.** The complex weight is `[modes, width, width]`. At the
+  token width of 768 that is 18.9M parameters for one layer, 14% of the model;
+  lifting to 128 first costs **0.739M**, which is 0.6%.
+* **Zero-init projection.** The output projection starts at zero, so the block
+  contributes exactly nothing at initialization and a warm-started model still
+  reproduces the pretrained denoiser bit for bit. `spectral.` is in
+  `NEW_HEAD_PREFIXES`, so the warm-start loader expects these tensors to be
+  missing and the trainer gives them the 10x learning-rate multiplier.
+* **Zero-padding to 2L.** A protein chain is not periodic, but the DFT assumes
+  it is, which would make the N- and C-termini neighbours. Padding to twice the
+  length and cropping back suppresses that; measured, a perturbation at the
+  C-terminus moves the N-terminus *less* than it moves the middle.
+* **Autocast off for the transform.** Under bf16, cuFFT dispatches to
+  ComplexHalf, which PyTorch flags as experimental. Same reasoning as `kabsch`.
+
+Padding tokens are masked before the transform, which matters more here than
+elsewhere: an FFT smears any padded tail across every mode rather than leaving
+it in its own row.
+
+Off by default. Turning it on adds parameters the pretrained denoiser cannot
+supply, so a checkpoint trained without it will not load into a model built
+with it.
 
 ### 3D RoPE on the reference conformer
 

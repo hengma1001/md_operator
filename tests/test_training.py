@@ -381,3 +381,38 @@ def test_trainer_hands_the_step_to_the_loss(config, source, tmp_path):
     assert trainer.loss_fn.step == 0
     trainer.train()
     assert trainer.loss_fn.step == cfg.steps - 1, "the loss never saw the final step"
+
+
+@pytest.mark.unit
+def test_differentiating_both_branches_changes_the_gradient(source):
+    """The composed branch must actually contribute, not just cost more.
+
+    Holding it under ``no_grad`` makes the penalty chase a target built from the
+    same weights it is updating, which diverged in practice. This asserts the
+    flag does what its name says: the gradient is different, and it is different
+    because the composed path now carries one.
+    """
+    cfg = MDOperatorConfig.small(learned_topology_conditioning=True)
+    batch = _batch(source, n=2)
+
+    def grad_for(differentiate_both):
+        torch.manual_seed(0)
+        model = MDPropagator(cfg)
+        torch.manual_seed(0)
+        pen = SemigroupPenalty(cfg, steps=2, differentiate_both=differentiate_both)
+        value = pen(model, batch)
+        value.backward()
+        return value, torch.cat([p.grad.flatten() for p in model.parameters() if p.grad is not None])
+
+    v_fixed, g_fixed = grad_for(False)
+    v_both, g_both = grad_for(True)
+
+    # the forward value is the same quantity either way
+    assert torch.isfinite(v_fixed) and torch.isfinite(v_both)
+    assert g_fixed.numel() == g_both.numel()
+    # but the gradients are not, because one of them includes the composed path
+    assert not torch.allclose(g_fixed, g_both, rtol=1e-3, atol=1e-6), "the flag changed nothing"
+    cosine = float(
+        torch.dot(g_fixed, g_both) / (g_fixed.norm() * g_both.norm()).clamp(min=1e-12)
+    )
+    assert cosine < 0.999, f"gradients are nearly identical (cosine {cosine:.5f})"

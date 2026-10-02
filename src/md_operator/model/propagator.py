@@ -59,6 +59,7 @@ from .blocks import (
     MAX_CHARS,
     XYZ_DIMS,
     DiffusionTransformer,
+    SpectralMixing,
     SWAAtomTransformer,
     gather_token_to_atom,
     scatter_atom_to_token,
@@ -184,7 +185,12 @@ class MDPropagator(nn.Module):
     """
 
     #: Parameter prefixes that a pretrained ESMFold2 denoiser cannot supply.
-    NEW_HEAD_PREFIXES = ("conditioning.scalars.", "conditioning.topology.", "atom_encoder.state_linear.")
+    NEW_HEAD_PREFIXES = (
+        "conditioning.scalars.",
+        "conditioning.topology.",
+        "atom_encoder.state_linear.",
+        "spectral.",
+    )
 
     def __init__(self, config: MDOperatorConfig | None = None, **overrides) -> None:
         super().__init__()
@@ -208,6 +214,16 @@ class MDPropagator(nn.Module):
         )
         self.s_step_norm = nn.LayerNorm(cfg.c_token)
         self.token_norm = nn.LayerNorm(cfg.c_token)
+        self.spectral = (
+            SpectralMixing(
+                cfg.c_token,
+                width=cfg.fno_width,
+                n_modes=cfg.fno_modes,
+                zero_init=cfg.zero_init_new_heads,
+            )
+            if cfg.fno_layer
+            else None
+        )
 
     # ------------------------------------------------------------ inspection --
     def new_head_parameter_names(self) -> list[str]:
@@ -341,6 +357,9 @@ class MDPropagator(nn.Module):
         a_tok = a_tok + self.s_to_token(self.s_step_norm(s))
         a_tok = self.token_transformer(a_tok, s, z, attention_mask=token_mask)
         a_tok = self.token_norm(a_tok)
+        if self.spectral is not None:
+            # global mixing along the chain, as a residual, before going back to atoms
+            a_tok = a_tok + self.spectral(a_tok, token_mask)
 
         update = self.atom_decoder(a_tok, q_skip, c_skip, attn_params, system.tok_idx)
 

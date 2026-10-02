@@ -100,9 +100,19 @@ loss:
   # consuming the whole clipped update. At 2,000 steps the baseline is already
   # at RMSE ~1.50 A, so the gap being penalized is a real property of a working
   # kernel rather than noise from a crude Euler solve.
+  # The no_grad version of this penalty diverged: the gap it was minimizing grew
+  # from ~45% to ~145% while under penalty, because the `composed` target is
+  # built from the same weights being updated, so there is no fixed point.
+  # Differentiating both branches makes the gradient the actual derivative of
+  # the gap. Verified to change the gradient direction in
+  # tests/test_training.py::test_differentiating_both_branches_changes_the_gradient.
+  #
+  # Cost: 4 differentiated Euler steps for direct and 8 more for composed, all
+  # retained for backward, against 4 retained before.
   semigroup_weight: 1.0
   semigroup_steps: 4
   semigroup_warmup_steps: 2000
+  semigroup_differentiate_both: true
 
 train:
   steps: 20000
