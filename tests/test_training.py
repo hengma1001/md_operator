@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import pytest
 import torch
+import numpy as np
 
 from md_operator.config import MDOperatorConfig
 from md_operator.data.trajectory import WindowDataset, collate_windows
 from md_operator.model import MDPropagator
 from md_operator.training import LossConfig, OperatorFlowLoss, TrainConfig, Trainer
+from md_operator.training.loss import SemigroupPenalty
 
 
 def _batch(source, n: int = 4, **ds_kwargs):
@@ -307,3 +309,75 @@ def test_scale_normalisation_changes_the_loss_and_keeps_gradients(config, source
 def test_target_scale_must_be_positive():
     with pytest.raises(ValueError, match="target_scale_a"):
         LossConfig(scale_normalize=True, target_scale_a=0.0)
+
+
+def test_semigroup_gap_is_scale_free():
+    """The penalty must mean the same thing at every displacement scale.
+
+    The first version returned ``(msd_direct - msd_composed)**2`` in A^4. Early
+    in training the crude Euler solve emits tens of Angstrom, so the penalty
+    reached ~2e6 and saturated grad_clip at any useful weight -- loss 37,855,
+    gradient norm 324,382 at step 50 against a clip of 1.0. A fractional gap
+    cannot do that.
+    """
+    gap = SemigroupPenalty.relative_gap
+    for scale in (0.1, 1.0, 10.0, 100.0):
+        direct = torch.full((8,), 1.10 * scale)
+        composed = torch.full((8,), 1.00 * scale)
+        assert float(gap(direct, composed)) == pytest.approx(0.01, rel=1e-4), f"scale {scale} changed the gap"
+
+    # agreement is exactly zero, and the sign of the gap does not matter
+    same = torch.full((4,), 3.0)
+    assert float(gap(same, same)) == pytest.approx(0.0, abs=1e-12)
+    assert float(gap(torch.full((4,), 2.7), same)) == pytest.approx(float(gap(torch.full((4,), 3.3), same)), rel=1e-6)
+
+    # a degenerate composed branch is floored rather than dividing by zero
+    assert np.isfinite(float(gap(torch.full((4,), 1.0), torch.zeros(4))))
+
+
+def test_semigroup_penalty_stays_small_on_a_plausible_violation(source, config):
+    """Sanity-check the magnitude the trainer will actually see."""
+    gap = SemigroupPenalty.relative_gap
+    # the 6-13% range measured on both trained systems
+    for frac in (0.06, 0.13):
+        value = float(gap(torch.full((16,), 1.0 + frac), torch.ones(16)))
+        assert 1e-4 < value < 2e-2, f"{frac:.0%} violation gave {value}"
+
+
+def test_semigroup_warmup_keeps_the_penalty_off_until_its_step(source):
+    """The gap is meaningless from an untrained model, so it must be delayable."""
+    cfg = MDOperatorConfig.small(learned_topology_conditioning=True)
+    model = MDPropagator(cfg)
+    loss_fn = OperatorFlowLoss(
+        cfg,
+        LossConfig(semigroup_weight=1.0, semigroup_steps=2, semigroup_warmup_steps=10, self_cond_prob=0.0),
+    )
+    batch = _batch(source, n=2)
+
+    loss_fn.step = 0
+    _, before = loss_fn(model, batch)
+    assert "loss_semigroup" not in before, "penalty fired before its warmup elapsed"
+
+    loss_fn.step = 10
+    _, after = loss_fn(model, batch)
+    assert "loss_semigroup" in after, "penalty never switched on"
+
+
+def test_trainer_hands_the_step_to_the_loss(config, source, tmp_path):
+    """The warmup is useless if the trainer never reports the step."""
+    model = MDPropagator(config)
+    cfg = TrainConfig(
+        steps=3,
+        batch_size=2,
+        device="cpu",
+        amp_dtype="none",
+        out_dir=str(tmp_path),
+        log_every=100,
+        val_every=0,
+        loss=LossConfig(self_cond_prob=0.0),
+    )
+    ds = WindowDataset([source], lag_frames_max=20, seed=0, samples_per_epoch=8)
+    trainer = Trainer(model, ds, cfg)
+    assert trainer.loss_fn.step == 0
+    trainer.train()
+    assert trainer.loss_fn.step == cfg.steps - 1, "the loss never saw the final step"

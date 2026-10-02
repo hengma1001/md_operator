@@ -203,6 +203,7 @@ class Trainer:
                 for group, base in zip(self.optimizer.param_groups, self._base_lrs):
                     group["lr"] = base * scale
 
+                self.loss_fn.step = self.step
                 with self._autocast():
                     loss, metrics = self.loss_fn(self.model, batch)
                 self.optimizer.zero_grad(set_to_none=True)

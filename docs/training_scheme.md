@@ -445,6 +445,66 @@ to use it.
 
 ---
 
+### The semigroup penalty chases a target made of its own weights
+
+`evaluation.semigroup_consistency` measures the property the penalty exists to
+enforce, and on both trained models it reads a real violation: two steps of `a`
+move 6-13% further than one step of `2a`, significant in 5 of 6 lag pairs, with
+composition always landing *closer* to MD than the direct kernel. So there was
+something to fix. Turning the penalty on does not fix it.
+
+Three attempts on Chignolin, each killed:
+
+| attempt | what happened |
+| --- | --- |
+| A^4 form, weight 0.02, from step 0 | loss 37,855 and gradient norm 324,382 at step 50 against `grad_clip` 1.0 |
+| fractional form, weight 2.0, from step 0 | RMSE 2.87 A at step 350 where the baseline reached 1.80 A; gradient norm 51 |
+| fractional form, weight 1.0, after a 2,000-step warmup | identical to baseline until it engaged, then diverged |
+
+The first two are scale and schedule problems, and both were fixed:
+:meth:`SemigroupPenalty.relative_gap` now returns a squared *fraction* so the
+weight means the same thing at every displacement scale, and
+`semigroup_warmup_steps` delays the term until the kernel can sample sensibly.
+With both in place the run matches the baseline exactly up to step 2,000 --
+0.3895 / 1.792 A / 0.69 against 0.3915 / 1.795 A / 0.72 at step 350 -- which is
+how we know the remaining failure is the penalty itself.
+
+What happened after it engaged, backing the penalty out of the total loss:
+
+| step | total loss | penalty | implied gap |
+| --- | --- | --- | --- |
+| 2,000 | 0.276 | off | -- |
+| 2,050 | 0.469 | 0.20 | ~45% |
+| 2,300 | 2.370 | 2.10 | ~145% |
+
+RMSE went 1.491 -> 2.337 A and the gradient norm 0.76 -> 387. **The gap grew
+while being penalized**, which is the signature of a moving target rather than
+a hard optimization.
+
+The likely reason is structural. The penalty compares a differentiated `direct`
+branch against a `composed` branch computed under `no_grad` -- a deliberate
+choice, documented in the class, to avoid paying for gradients through both.
+But both branches are the *same network*. The only cheap way to raise
+`msd_direct` toward `msd_composed` is to inflate displacements generally, which
+raises `msd_composed` too on the next step. There is no fixed point: the
+objective chases itself, both branches inflate together, and the primary
+regression is starved because the shared `grad_clip` budget goes to the penalty.
+This is inferred from the growth pattern rather than proven, but it is
+consistent with every number above.
+
+This is the same shape as the `clash_weight` finding earlier in this section: a
+penalty on a sampled quantity, reached through a short differentiable solve, did
+not do what the sampled quantity needed. There the fix was to move it to
+sampling time. Here the analogous fix is not available -- the semigroup is a
+property of the weights, not of one sample -- so the next thing to try is
+differentiating *both* branches so the shared-weight coupling appears in the
+gradient at all. That roughly doubles the penalty's cost and has not been run.
+
+Until then: `semigroup_weight` stays at 0, and the violation stands as measured
+rather than fixed.
+
+---
+
 ## 9. Configuration surface
 
 | block | dataclass | selected fields |

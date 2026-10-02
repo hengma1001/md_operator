@@ -129,6 +129,14 @@ class LossConfig:
     #: several extra ODE solves per batch.
     semigroup_weight: float = 0.0
     semigroup_steps: int = 4
+    #: Steps to train before the semigroup penalty switches on. The gap it
+    #: measures is only meaningful once the kernel is roughly right: from a
+    #: barely-trained model the short Euler solve emits tens of Angstrom and the
+    #: fractional gap starts near 0.7, which at any weight large enough to
+    #: matter later saturates ``grad_clip`` and starves the primary objective.
+    #: Measured on Chignolin at weight 2.0 from step 0: gradient norm 51 against
+    #: a clip of 1.0 and RMSE 2.87 A at step 350, where the baseline was 1.80 A.
+    semigroup_warmup_steps: int = 0
 
     def __post_init__(self) -> None:
         if self.weighting not in WEIGHTINGS:
@@ -204,6 +212,8 @@ class OperatorFlowLoss(nn.Module):
         self.config = config
         self.loss_config = loss_config or LossConfig()
         self.semigroup = SemigroupPenalty(config, steps=self.loss_config.semigroup_steps)
+        #: Training step, set by the trainer. Only the semigroup warmup reads it.
+        self.step = 0
         # the exclusion mask depends only on connectivity, so build it once per
         # distinct bond tensor rather than once per step
         self._clash_cache: dict = {}
@@ -305,7 +315,7 @@ class OperatorFlowLoss(nn.Module):
                 loss = loss + lc.clash_weight * clash_loss
                 metrics["loss_clash"] = float(clash_loss.detach())
 
-        if lc.semigroup_weight > 0:
+        if lc.semigroup_weight > 0 and self.step >= lc.semigroup_warmup_steps:
             sg = self.semigroup(model, batch)
             loss = loss + lc.semigroup_weight * sg
             metrics["loss_semigroup"] = float(sg.detach())
@@ -327,7 +337,14 @@ class SemigroupPenalty(nn.Module):
     less mobile than two short ones, which is what makes rollouts freeze.
 
     It is *not* sufficient: matching second moments does not match distributions.
-    Treat this as a regularizer, not a proof, and keep its weight small.
+    Treat this as a regularizer, not a proof.
+
+    The gap is returned as a squared *fraction* (see :meth:`relative_gap`), so
+    the weight is interpretable: a 10% violation costs 0.01 before weighting,
+    against a main objective of order 0.25. Weights of order 1 are therefore
+    the useful range, not the 0.01-0.05 that an Angstrom^4 version needed.
+    :func:`md_operator.evaluation.semigroup_consistency` measures the same
+    quantity on a trained model, and on both trained systems it reads 6-13%.
     """
 
     def __init__(self, config: MDOperatorConfig, steps: int = 4) -> None:
@@ -363,8 +380,25 @@ class SemigroupPenalty(nn.Module):
                 y = y + (float(sigmas[i + 1]) - float(sigmas[i])) * (y - y0) / float(sigmas[i])
         return y * mask
 
+    @staticmethod
+    def relative_gap(rms_direct: Tensor, rms_composed: Tensor, eps: float = 1e-3) -> Tensor:
+        """Squared *fractional* gap between the two branches' RMS displacements.
+
+        Dimensionless on purpose. An earlier version returned
+        ``(msd_direct - msd_composed)**2``, which is in Angstrom^4 and therefore
+        unbounded: early in training the 4-step Euler solve emits ~40 A
+        displacements, the penalty reaches ~2e6, and at any weight that matters
+        later it saturates ``grad_clip`` immediately and the main objective
+        stops contributing. Measured: loss 37,855 and gradient norm 324,382 at
+        step 50 against a clip of 1.0.
+
+        As a fraction, a 10% gap is 0.01 whatever the absolute scale, so the
+        weight means the same thing at every lag and in every training regime.
+        """
+        return (((rms_direct - rms_composed) / rms_composed.clamp(min=eps)) ** 2).mean()
+
     def forward(self, model, batch: dict) -> Tensor:
-        """Squared gap between the direct and composed mean-square displacements."""
+        """Squared fractional gap between the direct and composed step sizes."""
         cfg = self.config
         system: SystemConditioning = batch["system"]
         history: Tensor = batch["history"]
@@ -394,4 +428,4 @@ class SemigroupPenalty(nn.Module):
         w = mask.to(direct.dtype)
         msd_direct = ((direct_disp**2).sum(-1) * w).sum(-1) / w.sum(-1).clamp(min=1e-8)
         msd_composed = ((composed**2).sum(-1) * w).sum(-1) / w.sum(-1).clamp(min=1e-8)
-        return ((msd_direct - msd_composed) ** 2).mean()
+        return self.relative_gap(msd_direct.clamp(min=0).sqrt(), msd_composed.clamp(min=0).sqrt())
