@@ -404,13 +404,44 @@ crawls to roughly a tenth of a trained value rather than sitting at zero.
 So the 8% is a property of a checkpoint whose lag head barely trained, not a
 property of multi-system training. Re-measuring it with 48 starts and a domain
 bootstrap made the interval tight, which is worth nothing when the estimand is
-the wrong model. **mdCATH has never been trained with a working trainer**, and
-the question of whether lag conditioning transfers across systems is therefore
-**unmeasured**, not answered. Answering it needs a retrain, ~5 hours on one
-GPU at the original settings.
+the wrong model.
 
 Check `lag.proj` before reading anything off a checkpoint from before
 2026-09-21.
+
+### The retrain settles what starved the head
+
+`examples/train_mdcath_100_fixed.yaml` is the identical config -- including
+`batch_size: 8`, since changing it would break comparability and the bug that
+batch size made subtle is fixed -- re-run on the corrected trainer. 15,000
+steps, 40 minutes on one H100, where the original took about 4.75 hours under
+the same settings.
+
+| checkpoint | `lag.proj` | `temperature.proj` |
+| --- | --- | --- |
+| `mdcath100` (pre-fix) | 0.475 | 0.457 |
+| `mdcath100_v2` (pre-fix) | 1.136 | 1.106 |
+| **`mdcath100_fixed`** | **10.469** | **9.555** |
+| `bba_1fme_fixed` | 11.421 | -- |
+| `cln025` | 11.593 | -- |
+
+The conditioning heads now land where the single-system runs land. So the
+autocast cache was the whole explanation for their being near zero, and the
+`(1 - p)**batch_size` argument is confirmed from the other direction: remove
+the bug and batch 8 trains the heads perfectly well.
+
+Training also improved end to end -- validation `target_rmse_A` 2.249 A
+against a 6.378 A target scale, and the run passed
+`Trainer._assert_all_parameters_train` at step 0, so every trainable parameter
+is verified to receive a gradient rather than assumed to.
+
+**What this does and does not establish.** It establishes that the heads
+train. It does not yet say whether the *response* transfers across 100
+systems: that needs the sampled lag and temperature response, which is
+measured by `examples/eval_mdcath.py` and is pending a free GPU at the time of
+writing. Until that lands, treat cross-system transfer as unmeasured --- the
+`lag.proj` norm says the gradient reached the head, not that the model learned
+to use it.
 
 ---
 
@@ -423,8 +454,11 @@ Check `lag.proj` before reading anything off a checkpoint from before
 | `loss` | `LossConfig` | `weighting`, `time_dist`, `p_mean`, `p_std`, `self_cond_prob`, `bond_weight`, `semigroup_weight`, `scale_normalize` |
 | `train` | `TrainConfig` | `steps`, `batch_size`, `lr`, `new_head_lr_multiplier`, `warmup_steps`, `grad_clip`, `ema_decay`, `amp_dtype` |
 
-Worked configs: [`examples/train_mdcath_100.yaml`](../examples/train_mdcath_100.yaml)
-and [`examples/train_mdcath_100_v2.yaml`](../examples/train_mdcath_100_v2.yaml).
+Worked configs: [`examples/train_mdcath_100_fixed.yaml`](../examples/train_mdcath_100_fixed.yaml)
+is the one to copy. [`train_mdcath_100.yaml`](../examples/train_mdcath_100.yaml)
+and [`train_mdcath_100_v2.yaml`](../examples/train_mdcath_100_v2.yaml) are kept
+for provenance, but both were run before the autocast fix and their checkpoints
+should not be scored.
 Scoring: [`examples/eval_mdcath.py`](../examples/eval_mdcath.py), which reports
 the response ratios above directly — the training loss looks healthy either way
 and reveals none of it.
