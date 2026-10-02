@@ -26,6 +26,7 @@ from md_operator.evaluation import (
     rollout_stability,
     step_size_response,
     lag_response,
+    semigroup_consistency,
     steric_clashes,
 )
 from md_operator.training import Trainer
@@ -53,6 +54,8 @@ def main() -> None:
     parser.add_argument("--val-start", type=int, default=VAL_START)
     parser.add_argument("--lags", default="1,5,25,125,625", help="in frames; 200 ps each")
     parser.add_argument("--lag-starts", type=int, default=48, help="start points per lag; 8 is far too few for the response ratio")
+    parser.add_argument("--semigroup-lag", type=int, default=25, help="short lag in frames; the long one is twice it")
+    parser.add_argument("--semigroup-starts", type=int, default=24)
     parser.add_argument("--samples", type=int, default=16)
     parser.add_argument("--ode-steps", type=int, default=32)
     parser.add_argument("--rollout-steps", type=int, default=50)
@@ -119,6 +122,24 @@ def main() -> None:
         f"   -> {100 * resp['fraction']:.0f}% of required"
         f" [{100 * resp['fraction_ci'][0]:.0f}%, {100 * resp['fraction_ci'][1]:.0f}%]"
     )
+
+    sg = semigroup_consistency(
+        sampler, system, source, lag=args.semigroup_lag, n_starts=args.semigroup_starts
+    )
+    print(f"\n=== 1b. semigroup: one step of {sg['lag_long_ns']:g} ns vs two of {sg['lag_short_ns']:g} ns ===")
+    print(f"{'':<22} {'mean step (A)':>14} {'JS':>8} {'noise floor':>12} {'differs':>8}")
+    print(f"{'MD':<22} {sg['md_mean_A']:>14.2f}")
+    print(f"{'direct, one long step':<22} {sg['direct_mean_A']:>14.2f}")
+    print(f"{'composed, two short':<22} {sg['composed_mean_A']:>14.2f}")
+    for key in ("direct_vs_md", "composed_vs_md", "direct_vs_composed"):
+        c = sg[key]
+        print(
+            f"{'  ' + c['label']:<22} {'':>14} {c['js']:>8.4f} {c['noise_floor']:>12.4f}"
+            f" {('yes' if c['significant'] else 'no'):>8}"
+        )
+    lo, hi = sg["composed_over_direct_ci"]
+    print(f"\n  composed / direct = {sg['composed_over_direct']:.3f}  95% CI [{lo:.3f}, {hi:.3f}]")
+    print(f"  -> {sg['verdict']}")
 
     chem = bonded_geometry(sampler, system, source, lag=args.rollout_lag)
     print("\n=== 2. chemistry: RMS bond deviation ===")
@@ -237,6 +258,7 @@ def main() -> None:
                 {
                     "steps": dumped,
                     "lag_response": resp,
+                    "semigroup": {k: v for k, v in sg.items() if k != "edges"},
                     "chemistry": chem,
                     "mobility": mob,
                     "rollout": roll,

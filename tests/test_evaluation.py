@@ -176,3 +176,163 @@ def test_fraction_interval_blows_up_when_md_barely_responds():
 def test_lag_response_needs_two_lags():
     with pytest.raises(ValueError, match="two lags"):
         lag_response([{"lag_ns": 1, "md_steps_A": np.ones(4), "model_steps_A": np.ones(4)}])
+
+
+def _uniform_disp(hist, mags):
+    """A displacement field whose per-frame RMS over atoms is exactly ``mags``."""
+    out = torch.zeros(len(mags), hist.shape[-2], 3)
+    out[..., 0] = torch.as_tensor(mags, dtype=torch.float32)[:, None]
+    return hist[:, -1] + out if hist.shape[0] == len(mags) else out
+
+
+def _patch_branches(monkeypatch, direct_scale, composed_scale, truth=4.0, start_spread=0.08, seed=0):
+    """Fake both branches so only their displacement magnitudes differ.
+
+    ``start_spread`` is how much the *typical* step varies between start points,
+    as a fraction of ``truth``. It matters: on the real trajectories that
+    across-start variation is large (folded and unfolded regions step very
+    differently), and it is what sets the noise floor of the pooled
+    distribution test. It must never be zero -- that gives MD no variance at
+    all, so its self-divergence floor collapses and every comparison reads as
+    significant.
+    """
+    from md_operator import evaluation as ev
+
+    rng = np.random.default_rng(seed)
+    shared = {"base": truth}
+
+    def fake_draw(self, system, history, lag_ps, temperature_k, seed):
+        mags = rng.normal(shared["base"] * direct_scale, 0.2, self.n_samples)
+        return _uniform_disp(history.expand(self.n_samples, *history.shape[1:]), mags)
+
+    def fake_rollout(flow, system, hist, **kw):
+        mags = rng.normal(shared["base"] * composed_scale, 0.2, hist.shape[0])
+        final = _uniform_disp(hist, mags)
+
+        class _R:
+            frames = final.unsqueeze(1).repeat(1, 2, 1, 1)
+
+        return _R()
+
+    def fake_md_reference(source, system, cfg, start, lag, device):
+        # one base per start, reproducible, shared with whichever branch runs next
+        base = truth
+        if start_spread:
+            base = float(np.random.default_rng(1000 + start).normal(truth, truth * start_spread))
+            base = max(base, 0.2 * truth)
+        shared["base"] = base
+        n_at = system.ref_mask.shape[1]
+        y = torch.zeros(1, n_at, 3)
+        y[..., 0] = base
+        return torch.zeros(1, 2, n_at, 3), y
+
+    monkeypatch.setattr(ev.Sampler, "draw", fake_draw)
+    monkeypatch.setattr("md_operator.rollout.rollout", fake_rollout)
+    monkeypatch.setattr(ev, "_md_reference", fake_md_reference)
+
+
+def test_semigroup_consistency_separates_a_kernel_fault_from_a_composition_fault(monkeypatch, model, system, source):
+    """Three comparisons exist to localize a failure, so check that they do.
+
+    A single divergence cannot say whether the long-lag kernel is wrong or
+    whether chaining short steps accumulates error. These two cases differ only
+    in which branch is biased, and the verdict has to tell them apart.
+    """
+    from md_operator import evaluation as ev
+
+    def run(direct_scale, composed_scale):
+        _patch_branches(monkeypatch, direct_scale, composed_scale)
+        sampler = ev.Sampler(model=model, device="cpu", n_samples=48, ode_steps=2)
+        return ev.semigroup_consistency(sampler, system, source, lag=2, n_starts=6, n_md_starts=64)
+
+    drift = run(1.0, 1.6)
+    assert drift["composed_vs_md"]["significant"]
+    assert not drift["direct_vs_md"]["significant"]
+    assert "composition is what drifts" in drift["verdict"]
+    assert drift["composed_over_direct"] > 1.3
+    assert not drift["second_moment_consistent"]
+
+    kernel = run(1.6, 1.0)
+    assert kernel["direct_vs_md"]["significant"]
+    assert not kernel["composed_vs_md"]["significant"]
+    assert "prefer chaining short steps" in kernel["verdict"]
+    assert kernel["composed_over_direct"] < 0.8
+
+
+def test_semigroup_consistency_passes_when_both_branches_agree(monkeypatch, model, system, source):
+    from md_operator import evaluation as ev
+
+    _patch_branches(monkeypatch, 1.0, 1.0)
+    sampler = ev.Sampler(model=model, device="cpu", n_samples=48, ode_steps=2)
+    out = ev.semigroup_consistency(sampler, system, source, lag=2, n_starts=6, n_md_starts=64)
+
+    assert not out["direct_vs_composed"]["significant"]
+    assert "semigroup holds" in out["verdict"]
+    assert out["second_moment_consistent"]
+    lo, hi = out["composed_over_direct_ci"]
+    assert lo <= 1.0 <= hi
+    assert out["lag_long_ns"] == 2 * out["lag_short_ns"]
+
+
+def test_semigroup_consistency_rejects_an_absolute_target(model, system, source):
+    from md_operator import evaluation as ev
+
+    model.config.target = "absolute"
+    sampler = ev.Sampler(model=model, device="cpu", n_samples=4, ode_steps=2)
+    with pytest.raises(ValueError, match="displacement parameterization"):
+        ev.semigroup_consistency(sampler, system, source, lag=2)
+
+
+def test_semigroup_consistency_rejects_a_lag_it_cannot_use(model, system, source):
+    from md_operator import evaluation as ev
+
+    sampler = ev.Sampler(model=model, device="cpu", n_samples=4, ode_steps=2)
+    with pytest.raises(ValueError, match="at least 1 frame"):
+        ev.semigroup_consistency(sampler, system, source, lag=0)
+    with pytest.raises(ValueError, match="no usable starts"):
+        ev.semigroup_consistency(sampler, system, source, lag=source.num_frames)
+
+
+def test_semigroup_consistency_runs_against_the_real_sampler(model, system, source):
+    """Unmocked, end to end, on the toy model.
+
+    The tests above fake both branches to control the statistics, so none of
+    them would notice a wrong keyword reaching ``rollout`` or ``flow.sample``.
+    This one is slow and asserts almost nothing about the numbers -- it exists
+    to keep the real call path honest.
+    """
+    from md_operator.evaluation import Sampler, semigroup_consistency
+
+    sampler = Sampler(model=model, device="cpu", n_samples=3, ode_steps=2)
+    out = semigroup_consistency(sampler, system, source, lag=2, n_starts=2, n_md_starts=32)
+
+    for key in ("direct_mean_A", "composed_mean_A", "md_mean_A", "composed_over_direct"):
+        assert np.isfinite(out[key]), f"{key} is not finite"
+    assert out["n_starts"] == 2
+    assert out["n_samples"] == 3
+    assert out["verdict"]
+    for cmp_key in ("direct_vs_md", "composed_vs_md", "direct_vs_composed"):
+        c = out[cmp_key]
+        assert np.isfinite(c["js"]) and c["js"] >= 0.0
+        assert np.isfinite(c["noise_floor"])
+
+
+def test_semigroup_second_moment_catches_what_the_distribution_test_misses(monkeypatch, model, system, source):
+    """Why ``verdict`` reads the second moment first.
+
+    A 10% shift in the mean step is real and consistent, and with a realistic
+    across-start spread it sits inside the noise floor of a Jensen-Shannon
+    divergence over pooled displacement magnitudes. This is exactly the
+    configuration measured on both trained systems -- "distributions agree,
+    second moments do not" -- so pin it, because a verdict reading only the
+    distribution test would have called that a pass.
+    """
+    from md_operator import evaluation as ev
+
+    _patch_branches(monkeypatch, 1.0, 1.10, start_spread=0.35)
+    sampler = ev.Sampler(model=model, device="cpu", n_samples=48, ode_steps=2)
+    out = ev.semigroup_consistency(sampler, system, source, lag=2, n_starts=12, n_md_starts=256)
+
+    assert not out["direct_vs_composed"]["significant"], "the weak test should miss this"
+    assert not out["second_moment_consistent"], "the sharp test should catch it"
+    assert "semigroup violated" in out["verdict"], "the verdict must follow the sharp test"

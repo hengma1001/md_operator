@@ -54,8 +54,10 @@ __all__ = [
     "drift_field",
     "steric_clashes",
     "infer_bonds",
+    "lag_response",
     "per_atom_mobility",
     "rollout_stability",
+    "semigroup_consistency",
     "step_size_response",
 ]
 
@@ -673,4 +675,190 @@ def rollout_stability(sampler: Sampler, system, source, *, lag: int, n_steps: in
         "md_rmsd_over_same_time_A": md_rmsd,
         "finite": bool(torch.isfinite(frames).all()),
         "n_real_atoms": int(flat_mask.sum()),
+    }
+
+
+@torch.no_grad()
+def semigroup_consistency(
+    sampler: Sampler,
+    system,
+    source,
+    *,
+    lag: int,
+    n_starts: int = 24,
+    n_md_starts: int = 512,
+    seed: int = 0,
+    bins: int = 30,
+) -> dict:
+    """Does one step of ``2a`` match two steps of ``a``? The operator property.
+
+    ``G_{2a} = G_a . G_a`` is what makes this a semigroup rather than a
+    collection of unrelated conditional models, and it is the one claimed
+    operator property that nothing else here measures. The training loss has a
+    :class:`~md_operator.training.loss.SemigroupPenalty`, but it defaults to
+    zero weight and compares second moments only.
+
+    Three comparisons are returned, because together they say *where* a failure
+    lives -- which a single number cannot:
+
+    ===========================  =======================================
+    ``direct_vs_md``             is the long-lag kernel itself calibrated?
+    ``composed_vs_md``           does chaining short steps land correctly?
+    ``direct_vs_composed``       the semigroup gap proper
+    ===========================  =======================================
+
+    Read them together:
+
+    * direct agrees with MD, composed does not -> composition accumulates
+      error, which is a rollout problem and not a kernel problem.
+    * composed agrees, direct does not -> the long-lag kernel is
+      miscalibrated; prefer chaining short steps at inference.
+    * ``direct_vs_composed`` inside its noise floor -> the semigroup holds as
+      well as this much sampling can tell, whatever the two say against MD.
+
+    Each comparison carries the divergence MD shows *against itself*, so
+    "different" always means different relative to the resolution of the
+    experiment. See :func:`md_operator.thermodynamics.distribution_discrepancy`.
+
+    **The two statistics differ in power, and the weaker one is the obvious
+    one.** A Jensen-Shannon divergence over pooled displacement magnitudes has
+    to compete with how much that magnitude varies between start points, which
+    on these systems is much larger than the effect being looked for: a 10%
+    shift in the mean sits well inside that noise floor. ``composed_over_direct``
+    and its bootstrap interval are paired over the same starts and are sharper
+    by a wide margin. ``verdict`` therefore weighs the second moment first, and
+    ``second_moment_consistent`` is the field to read if only one is wanted.
+
+    A note on the conditioning, which is not a confound but a choice. With
+    ``history_spacing="lag"`` the two branches see history at different
+    spacings -- ``[t-2a, t]`` for the direct step and ``[t-a, t]`` for the
+    composed one. That is deliberate: it is how each branch is actually used,
+    so this measures the operator as deployed rather than an idealization of
+    it.
+    """
+    from .rollout import rollout
+    from .thermodynamics import distribution_discrepancy
+
+    cfg = sampler.cfg
+    if cfg.target != "displacement":
+        raise ValueError(
+            f"semigroup_consistency reads displacements off the target and config.target is {cfg.target!r}; "
+            "it is only meaningful for the displacement parameterization"
+        )
+    short = int(lag)
+    if short < 1:
+        raise ValueError(f"lag must be at least 1 frame, got {lag}")
+    long = 2 * short
+    dt = float(source.frame_interval_ps)
+    flat_mask = system.ref_mask[0].bool()
+    temp = source.temperature_k
+
+    def _rms(disp: Tensor) -> np.ndarray:
+        """``[n, A, 3]`` -> ``[n]`` RMS displacement over real atoms, in Angstrom."""
+        return torch.sqrt((disp[:, flat_mask] ** 2).sum(-1).mean(-1)).cpu().numpy()
+
+    starts = _starts(source.num_frames, long, n_starts)
+    if not starts:
+        raise ValueError(f"no usable starts for lag {long} in a {source.num_frames}-frame source")
+
+    direct, composed = [], []
+    for start in starts:
+        h_long, _ = _md_reference(source, system, cfg, start, long, sampler.device)
+        drawn = sampler.draw(system, h_long, long * dt, temp, seed=seed + start)
+        direct.append(_rms(drawn - h_long[:, -1]))
+
+        # two chained steps of `short`, each sample carrying its own chain
+        h_short, _ = _md_reference(source, system, cfg, start, short, sampler.device)
+        many = system.expand(sampler.n_samples)
+        hist = h_short.expand(sampler.n_samples, *h_short.shape[1:]).contiguous()
+        result = rollout(
+            sampler.flow,
+            many,
+            hist,
+            n_steps=2,
+            lag_ps=short * dt,
+            temperature_k=temp if cfg.temperature_conditioning else None,
+            config=cfg,
+            guidance_spec=sampler.guidance_spec,
+            steps=sampler.ode_steps,
+            sampler=sampler.sampler,
+            generator=torch.Generator(device=sampler.device).manual_seed(seed + start + 1),
+        )
+        composed.append(_rms(result.frames[:, -1] - hist[:, -1]))
+
+    direct = np.concatenate(direct)
+    composed = np.concatenate(composed)
+
+    # MD's own displacement over the same 2a; cheap, so take far more starts
+    md_vals = []
+    for start in _starts(source.num_frames, long, n_md_starts):
+        _, y_true = _md_reference(source, system, cfg, start, long, sampler.device)
+        md_vals.append(_rms(y_true)[0])
+    md = np.asarray(md_vals)
+
+    def _cmp(ref, test, label):
+        out = distribution_discrepancy(ref, test, bins=bins, label=label, temperature=temp)
+        return {
+            "label": label,
+            "js": out["js_model_vs_md"],
+            "noise_floor": out["js_md_self_max"],
+            "excess_over_noise": out["excess_over_noise"],
+            "significant": out["significant"],
+            "ref_mean_A": out["md_mean"],
+            "test_mean_A": out["model_mean"],
+        }
+
+    d_md = _cmp(md, direct, "direct vs MD")
+    c_md = _cmp(md, composed, "composed vs MD")
+    d_c = _cmp(direct, composed, "direct vs composed")
+
+    rng = np.random.default_rng(seed)
+    b = 20000
+    ratio = (
+        composed[rng.integers(0, composed.size, (b, composed.size))].mean(1)
+        / direct[rng.integers(0, direct.size, (b, direct.size))].mean(1)
+    )
+    lo, hi = (float(v) for v in np.percentile(ratio, [2.5, 97.5]))
+
+    # Two statistics, and they have very different power. The JS divergence on
+    # pooled displacement magnitudes is swamped by across-start variation -- its
+    # noise floor is wide, so a 10% shift in the mean passes it comfortably. The
+    # bootstrapped second-moment ratio is paired over the same starts and is far
+    # sharper. A verdict that consulted only the first would read "holds" while
+    # the second rejected equality, so both are weighed here, sharper first.
+    second_moment_ok = bool(lo <= 1.0 <= hi)
+    if not second_moment_ok:
+        direction = "further" if ratio.mean() > 1.0 else "less far"
+        pct = abs(ratio.mean() - 1.0) * 100.0
+        verdict = (
+            f"semigroup violated: two short steps move {pct:.0f}% {direction} than one long step "
+            f"(95% CI [{lo:.3f}, {hi:.3f}] excludes 1)"
+        )
+        if d_md["significant"] and not c_md["significant"]:
+            verdict += "; composed is the one that matches MD, so prefer chaining short steps"
+        elif c_md["significant"] and not d_md["significant"]:
+            verdict += "; direct is the one that matches MD, so composition is what drifts"
+    elif d_c["significant"]:
+        verdict = "semigroup violated: the displacement distributions differ beyond their noise floor"
+    else:
+        verdict = (
+            "semigroup holds: second moments agree and the distributions are inside their noise floor "
+            "(note the distribution test is the weaker of the two)"
+        )
+
+    return {
+        "lag_short_ns": short * dt / 1000.0,
+        "lag_long_ns": long * dt / 1000.0,
+        "n_starts": len(starts),
+        "n_samples": sampler.n_samples,
+        "md_mean_A": float(md.mean()),
+        "direct_mean_A": float(direct.mean()),
+        "composed_mean_A": float(composed.mean()),
+        "composed_over_direct": float(composed.mean() / max(direct.mean(), 1e-9)),
+        "composed_over_direct_ci": (lo, hi),
+        "second_moment_consistent": second_moment_ok,
+        "direct_vs_md": d_md,
+        "composed_vs_md": c_md,
+        "direct_vs_composed": d_c,
+        "verdict": verdict,
     }

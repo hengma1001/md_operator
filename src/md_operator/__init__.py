@@ -49,6 +49,7 @@ _EXPORTS = {
     "Sampler": "md_operator.evaluation",
     "step_size_response": "md_operator.evaluation",
     "lag_response": "md_operator.evaluation",
+    "semigroup_consistency": "md_operator.evaluation",
     "integrated_autocorrelation_time": "md_operator.kinetics",
     "matched_length_tau": "md_operator.kinetics",
     "TauEstimate": "md_operator.kinetics",
