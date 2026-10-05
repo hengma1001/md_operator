@@ -500,8 +500,49 @@ property of the weights, not of one sample -- so the next thing to try is
 differentiating *both* branches so the shared-weight coupling appears in the
 gradient at all. That roughly doubles the penalty's cost and has not been run.
 
-Until then: `semigroup_weight` stays at 0, and the violation stands as measured
-rather than fixed.
+### Differentiating both branches fixes the training, and changes nothing sampled
+
+`semigroup_differentiate_both` makes the gradient the actual derivative of the
+gap instead of a chase after a `no_grad` target built from the same weights.
+That was the right diagnosis, and it works. With it on, the run is stable and
+the gap descends instead of exploding:
+
+| | gap while penalized | gradient norm at 2,300 | RMSE at 2,300 |
+| --- | --- | --- | --- |
+| `no_grad` composed | 45% -> 145% | 387 | 2.235 A |
+| both differentiated | 26% -> 14% | 0.86 | 1.521 A |
+
+The full run finished 20,000 steps in 4.3 hours at RMSE 1.263 A, against the
+baseline's 39 minutes and comparable RMSE. So the penalty can be trained with.
+
+It makes no difference to the sampled model. Scored with
+`evaluation.semigroup_consistency`, 24 starts x 16 samples, against the
+matched baseline:
+
+| short -> long | baseline `c/d` | trained with the penalty |
+| --- | --- | --- |
+| 1 -> 2 ns | 1.100 [1.014, 1.192] | 1.098 [1.012, 1.192] |
+| 5 -> 10 ns | 1.126 [1.043, 1.215] | 1.128 [1.047, 1.217] |
+| 25 -> 50 ns | 1.056 [0.977, 1.139] | 1.072 [0.995, 1.156] |
+
+Identical within noise, in one case marginally worse. A gap that the training
+loss drove from 26% to 14% through a 4-step Euler solve is unchanged at 10-13%
+when measured through the 32-step Heun sampler the model actually uses.
+
+This is the third instance of the same pattern in this document. `clash_weight`
+fell 11x in training and moved the sampled clash not at all. Scale
+normalization changed the loss and left the lag response alone or worse. Now
+the semigroup penalty. In each case the training loss acted on an object
+reached through a short, cheap, differentiable approximation of sampling, and
+in each case the real sampler did something else. The lesson is not that any
+one of these penalties was mis-specified -- the second and third were fixed
+twice over and still did nothing -- but that **a 4-step differentiable solve is
+not a usable proxy for a 32-step one**, and a training-loss term that only sees
+the former cannot be expected to change the latter.
+
+`semigroup_weight` stays at 0. The violation stands as measured rather than
+fixed, and sampling-time correction -- which is what worked for clashes --
+remains the only route that has ever moved a sampled quantity on this project.
 
 ---
 
