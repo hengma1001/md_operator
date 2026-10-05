@@ -22,7 +22,10 @@ make this an operator rather than just a network:
 
 - **Discretization invariance in space.** Every layer is pointwise over atoms or
   a kernel integral over them (attention with a learned pair bias). No layer has
-  a fixed atom count, so the same weights act on any system size.
+  a fixed atom count, so the same weights act on any system size. The optional
+  Fourier layer in section 3.1 is the only place this is *explicit* rather than
+  incidental: a fixed count of retained modes is resolution independence by
+  construction, not as a side effect of the layers happening to be pointwise.
 - **A continuous parameter family.** `tau` can be queried at values never
   trained, so one model is the whole semigroup.
 - **Composition.** `G_{t1+t2}` should equal `G_{t2} . G_{t1}`;
@@ -93,7 +96,7 @@ equivariance for the cost of two Kabsch solves.
 Three stages, atom -> token -> atom, which is the ESMFold2 all-atom diffusion
 denoiser's shape, preserved name-for-name so its pretrained weights load.
 
-![Atom-token-atom backbone with conditioning and EDM preconditioning](figures/model_backbone.svg)
+![Atom-token-atom backbone with conditioning, the optional Fourier layer, and EDM preconditioning](figures/model_backbone.svg)
 
 **AtomEncoder.** Concatenates reference position, formal charge, mask, element
 one-hot and atom-name characters into `ATOM_FEATURE_DIM`, embeds to `c_atom`,
@@ -307,15 +310,25 @@ identity, rather than from a perturbed model. The trainer gives these heads a
 | atom decoder | 0.94M | 0.7% |
 | conditioning `z` transitions | 0.79M | 0.6% |
 | `s_to_token` | 0.59M | 0.4% |
-| **scalar conditioners (new)** | **0.39M** | **0.3%** |
+| **scalar conditioners** (`flow_time` + `lag`) | **0.39M** | **0.3%** |
 | everything else | 0.68M | 0.5% |
-| **total** | **131.9M** | |
+| **total, default config** | **131.9M** | |
+| *(optional)* `SpectralMixing` | *0.74M* | *0.6%* |
+| *total with `fno_layer=True`* | *132.6M* | |
+
+Counts are for the default config, where `lag_conditioning` and
+`flow_time_conditioning` are on and `temperature_conditioning` is off; turning
+temperature on adds another 0.20M. Of the 0.39M above, only the `lag` half is
+genuinely fresh -- `flow_time` arrives trained via the upstream aliases -- so
+the truly new weights are about 0.20M plus the 768-parameter `state_linear`.
 
 The dynamics heads are 0.3% of the model. Whether lag conditioning works is
-decided by 0.4M parameters sitting on top of 131.5M pretrained ones, which is
+decided by ~0.2M parameters sitting on top of 131.5M pretrained ones, which is
 worth keeping in mind when reading the lag-response numbers: a very small part
 of the network carries the entire operator semantics, and when a trainer bug
-stopped its gradient the loss curve looked perfectly healthy.
+stopped its gradient the loss curve looked perfectly healthy. The Fourier layer
+is in the same position -- 0.6% of the model, zero-initialized, carrying a
+property the other 99.4% does not express.
 
 ---
 
@@ -364,7 +377,7 @@ Honest limits that follow from the architecture rather than from training:
 | [`frames.py`](../src/md_operator/frames.py) | canonicalization, window superposition, state features, decode |
 | [`model/propagator.py`](../src/md_operator/model/propagator.py) | `MDPropagator`, the encoder/decoder, warm-start loader |
 | [`model/conditioning.py`](../src/md_operator/model/conditioning.py) | `s` and `z`, the scalar conditioners, the topology fallback |
-| [`model/blocks.py`](../src/md_operator/model/blocks.py) | attention, 3D RoPE, transitions, `ScalarConditioner` |
+| [`model/blocks.py`](../src/md_operator/model/blocks.py) | attention, 3D RoPE, transitions, `ScalarConditioner`, `SpectralMixing` |
 | [`model/flow.py`](../src/md_operator/model/flow.py) | flow matching, the sampling ODE, the guidance hook |
 | [`model/geometry.py`](../src/md_operator/model/geometry.py) | Kabsch, rigid transforms, RMSD; autocast-disabled where needed |
 
