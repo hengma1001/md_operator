@@ -196,20 +196,47 @@ flags and a different output directory, nothing else, so the comparison is
 attributable. 20,000 steps from the same warm start, scored with the same
 `eval_bba.py` invocation.
 
-| | baseline | with FNO | MD |
-| --- | --- | --- | --- |
-| lag response | 78% [61, 100] | 79% [62, 101] | -- |
-| semigroup `composed/direct` | 1.081 [1.026, 1.139] | 1.073 [1.018, 1.131] | 1 |
-| bond RMS | 0.131 A | 0.126 A | 0.046 A |
-| closest non-bonded pair | 1.40 A | 1.42 A | 2.63 A |
-| per-atom mobility, pearson | 0.815 | 0.810 | 1.0 |
-| rollout bond RMS, 50 x 5 ns | 0.123 -> 0.128 A | 0.120 -> 0.118 A | 0.046 A |
-| rollout RMSD | 3.44 -> 7.54 A | 3.57 -> 6.91 A | 7.44 A |
-| coverage inside MD's band | 93% | 93% | 100% |
-| training time | **38 min** | **60 min** | -- |
+| | baseline | `post x1` | `pre x2` | MD |
+| --- | --- | --- | --- | --- |
+| lag response | 78% [61, 100] | 79% [62, 101] | 80% [63, 103] | -- |
+| semigroup `composed/direct` | 1.081 | 1.073 | 1.043 | 1 |
+| bond RMS | 0.131 A | 0.126 A | 0.123 A | 0.046 A |
+| per-atom mobility, pearson | 0.815 | 0.810 | 0.819 | 1.0 |
+| coverage inside MD's band | 93% | 93% | 92% | 100% |
+| training time | 38 min | 60 min | 43 min | -- |
 
-Every dynamics metric is unchanged within noise. The layer costs **55% more
-wall-clock** for 0.6% more parameters and buys nothing measurable downstream.
+Both placements were tried: one block after the token transformer, and two
+before it. Neither moves anything. The lag-response intervals overlap almost
+completely, and no other metric separates by more than its own run-to-run
+scatter. The semigroup ratio drifts toward 1 across the three (1.081, 1.073,
+1.043) but the intervals on those ratios are about +-0.055, so that ordering is
+not resolved either.
+
+Every dynamics metric is unchanged within noise, and the layer buys nothing
+measurable downstream.
+
+**The training times in that table are not a cost measurement, and an earlier
+version of this section wrongly quoted them as one** ("55% more wall-clock").
+The machine is shared and the runs were launched days apart under different
+load. The later `fno_pre_layers: 2` run -- *two* blocks -- finished in 43
+minutes against the baseline's 38, which cannot be reconciled with one block
+costing 55%. Benchmarked directly instead, four interleaved passes of 60
+steps each at batch 32:
+
+| config | s / step | within-config spread |
+| --- | --- | --- |
+| baseline | 0.0713 | 0.0115 |
+| post x1 | 0.0718 | 0.0006 |
+| post x2 | 0.0721 | 0.0190 |
+| pre x1 | 0.0631 | 0.0164 |
+| pre x2 | 0.0694 | 0.0109 |
+
+The spread within a config exceeds the differences between configs, the
+ordering is not monotonic in block count, and two configurations time *faster*
+than the baseline, which is impossible. The honest statement is that the
+per-step cost of a Fourier block is **below what this machine can resolve**,
+which is consistent with its 0.6% parameter share and rules out anything like
+55%.
 
 ![Training and validation loss for the baseline against the Fourier-layer run](figures/training_loss_fno.svg)
 
