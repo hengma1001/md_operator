@@ -336,3 +336,33 @@ def test_semigroup_second_moment_catches_what_the_distribution_test_misses(monke
     assert not out["direct_vs_composed"]["significant"], "the weak test should miss this"
     assert not out["second_moment_consistent"], "the sharp test should catch it"
     assert "semigroup violated" in out["verdict"], "the verdict must follow the sharp test"
+
+
+def test_metrics_ask_the_model_for_the_lag_they_compare_against(monkeypatch, model, system, source):
+    """``lag`` is in frames; the model wants picoseconds. The factor is the source's.
+
+    Four metrics hardcoded ``lag * 1000.0``, which is right only when frames are
+    1 ns apart. On the 200 ps folding trajectories that asked the model for a
+    step five times longer than the MD displacement it was then compared to,
+    which inflated every short-lag model step and flattened the lag response.
+    """
+    from md_operator import evaluation as ev
+
+    assert source.frame_interval_ps != 1000.0, "the fixture must not hide the bug"
+    seen = []
+
+    def spy(self, system, history, lag_ps, temperature_k, seed):
+        seen.append(lag_ps)
+        return history[:, -1].expand(self.n_samples, *history.shape[2:]).clone()
+
+    monkeypatch.setattr(ev.Sampler, "draw", spy)
+    sampler = ev.Sampler(model=model, device="cpu", n_samples=2, ode_steps=2)
+
+    lag = 3
+    ev.step_size_response(sampler, system, source, lags=[lag], n_starts=2)
+    ev.bonded_geometry(sampler, system, source, lag=lag, n_starts=1)
+    ev.per_atom_mobility(sampler, system, source, lag=lag, n_starts=1)
+
+    assert seen, "no sampler calls were made"
+    expected = lag * source.frame_interval_ps
+    assert all(v == expected for v in seen), f"expected {expected} ps, saw {sorted(set(seen))}"

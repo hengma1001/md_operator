@@ -170,7 +170,15 @@ def _starts(n_frames: int, lag: int, count: int) -> list[int]:
 
 
 def _md_reference(source, system, cfg, start: int, lag: int, device: str) -> tuple[Tensor, Tensor]:
-    """``(history, true displacement)`` for one window, in the conditioning frame."""
+    """``(history, true displacement)`` for one window, in the conditioning frame.
+
+    ``lag`` is in **frames**, always -- it indexes ``source.coords`` directly.
+    Converting it for the model means ``lag * source.frame_interval_ps``, never
+    a hardcoded factor. Four metrics here used ``lag * 1000.0``, which is right
+    only for mdCATH's 1 ns frames and told the model to take a 5x longer step
+    than the MD it was being compared against on the 200 ps folding
+    trajectories.
+    """
     idx = np.array([start - lag, start, start + lag])
     window = torch.from_numpy(np.array(source.coords[idx], dtype=np.float32)).to(device)
     history = window[:2].unsqueeze(0)
@@ -202,7 +210,7 @@ def step_size_response(sampler: Sampler, system, source, *, lags, n_starts: int 
         for start in _starts(source.num_frames, lag, n_starts):
             history, y_true = _md_reference(source, system, cfg, start, lag, sampler.device)
             md.append(float(torch.sqrt(((y_true[0][flat_mask] ** 2).sum(-1)).mean())))
-            drawn = sampler.draw(system, history, lag * 1000.0, source.temperature_k, seed=start)
+            drawn = sampler.draw(system, history, lag * source.frame_interval_ps, source.temperature_k, seed=start)
             disp = drawn - history[:, -1]
             model.append(float(torch.sqrt(((disp[:, flat_mask] ** 2).sum(-1)).mean())))
         if md:
@@ -287,7 +295,7 @@ def bonded_geometry(sampler: Sampler, system, source, *, lag: int, n_starts: int
         )
         md.append(float(_bond_deviation(system, true_next).mean()))
 
-        drawn = sampler.draw(system, history, lag * 1000.0, source.temperature_k, seed=start)
+        drawn = sampler.draw(system, history, lag * source.frame_interval_ps, source.temperature_k, seed=start)
         model.append(float(_bond_deviation(system.expand(drawn.shape[0]), drawn).mean()))
 
         # the control: uncorrelated displacement of the same RMS magnitude
@@ -316,7 +324,7 @@ def per_atom_mobility(sampler: Sampler, system, source, *, lag: int, n_starts: i
     md_sq, model_sq, count = None, None, 0
     for start in _starts(source.num_frames, lag, n_starts):
         history, y_true = _md_reference(source, system, cfg, start, lag, sampler.device)
-        drawn = sampler.draw(system, history, lag * 1000.0, source.temperature_k, seed=start)
+        drawn = sampler.draw(system, history, lag * source.frame_interval_ps, source.temperature_k, seed=start)
         disp = drawn - history[:, -1]
         md_step = (y_true[0] ** 2).sum(-1)
         model_step = (disp**2).sum(-1).mean(dim=0)
@@ -640,7 +648,7 @@ def rollout_stability(sampler: Sampler, system, source, *, lag: int, n_steps: in
         many,
         hist,
         n_steps=n_steps,
-        lag_ps=lag * 1000.0,
+        lag_ps=lag * source.frame_interval_ps,
         temperature_k=source.temperature_k if cfg.temperature_conditioning else None,
         steps=sampler.ode_steps,
         sampler=sampler.sampler,
