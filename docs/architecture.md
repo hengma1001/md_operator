@@ -167,6 +167,48 @@ Off by default. Turning it on adds parameters the pretrained denoiser cannot
 supply, so a checkpoint trained without it will not load into a model built
 with it.
 
+#### Measured on BBA, and it does nothing
+
+`examples/train_bba_1fme_fno.yaml` is the baseline config plus the three FNO
+flags and a different output directory, nothing else, so the comparison is
+attributable. 20,000 steps from the same warm start, scored with the same
+`eval_bba.py` invocation.
+
+| | baseline | with FNO | MD |
+| --- | --- | --- | --- |
+| lag response | 78% [61, 100] | 79% [62, 101] | -- |
+| semigroup `composed/direct` | 1.081 [1.026, 1.139] | 1.073 [1.018, 1.131] | 1 |
+| bond RMS | 0.131 A | 0.126 A | 0.046 A |
+| closest non-bonded pair | 1.40 A | 1.42 A | 2.63 A |
+| per-atom mobility, pearson | 0.815 | 0.810 | 1.0 |
+| rollout bond RMS, 50 x 5 ns | 0.123 -> 0.128 A | 0.120 -> 0.118 A | 0.046 A |
+| rollout RMSD | 3.44 -> 7.54 A | 3.57 -> 6.91 A | 7.44 A |
+| coverage inside MD's band | 93% | 93% | 100% |
+| training time | **38 min** | **60 min** | -- |
+
+Every dynamics metric is unchanged within noise. The training loss was
+unchanged too -- 0.2356 against 0.2359 at step 1,000, 0.1968 against 0.1904 at
+step 4,000. The layer costs **55% more wall-clock** for 0.6% more parameters
+and buys nothing measurable.
+
+One number looks different and is not claimed: the rollout collapses further
+toward the folded basin with the layer on (mean CA-RMSD 3.73 A against 4.65 A,
+folded fraction 24% against 17%, where MD is 7.24 A and 4%). That statistic has
+no error bar here, and it is the same folded-fraction measure that has been
+reported wrongly three times on this project -- it swung from 10.0% to 0.8%
+between two rollouts of one model. Treat it as unmeasured, not as evidence the
+layer hurts.
+
+**Why this result is weak evidence against the layer.** BBA has 28 residues.
+The token transformer runs full attention over 28 tokens in 12 blocks, so it is
+*already* global, and cheaply. An `O(L log L)` global mixer has nothing to offer
+a model whose `O(L^2)` is 784. The argument for an FNO is asymptotic in `L`, and
+this test placed it where that argument is weakest. What it does establish is
+that the layer is correctly implemented, costs what it costs, and does not
+damage anything -- including exact equivariance. Whether it earns its place on a
+200-residue system is untested, and is the only version of this question worth
+asking next.
+
 ### 3D RoPE on the reference conformer
 
 Atom attention is positioned by rotary embeddings built from `ref_pos` — the
