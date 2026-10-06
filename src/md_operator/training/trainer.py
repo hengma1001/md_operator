@@ -30,7 +30,7 @@ from torch.utils.data import DataLoader
 
 from ..config import MDOperatorConfig
 from ..data.trajectory import WindowDataset, collate_windows
-from ..model.propagator import MDPropagator
+from ..model.propagator import MDPropagator, rekey_legacy_spectral
 from .loss import LossConfig, OperatorFlowLoss
 
 __all__ = ["EMA", "TrainConfig", "Trainer"]
@@ -316,5 +316,5 @@ class Trainer:
         state = blob["model"]
         if use_ema and "ema" in blob:
             state = {**state, **{k: v.to(state[k].dtype) for k, v in blob["ema"].items() if k in state}}
-        model.load_state_dict(state)
+        model.load_state_dict(rekey_legacy_spectral(state))
         return model.to(device).eval()

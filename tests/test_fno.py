@@ -300,3 +300,89 @@ def test_equivariance_survives_the_pre_stack():
 def test_rejects_a_negative_stack_depth():
     with pytest.raises(ValueError, match="fno_pre_layers"):
         MDOperatorConfig.small(fno_pre_layers=-1)
+
+
+# ---------------------------------------------------------------------------
+# the post slot as a count, and the compatibility that required
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_post_layers_are_a_stack_whose_size_follows_the_config():
+    for n in (0, 1, 3):
+        model = MDPropagator(MDOperatorConfig.small(learned_topology_conditioning=True, fno_post_layers=n))
+        assert len(model.spectral) == n
+
+
+@pytest.mark.unit
+def test_post_layers_cost_one_block_each():
+    small = dict(learned_topology_conditioning=True)
+    base = MDPropagator(MDOperatorConfig.small(**small)).num_parameters()
+    one = MDPropagator(MDOperatorConfig.small(fno_post_layers=1, **small)).num_parameters()
+    three = MDPropagator(MDOperatorConfig.small(fno_post_layers=3, **small)).num_parameters()
+    assert three - base == 3 * (one - base)
+
+
+@pytest.mark.unit
+def test_each_post_block_contributes_separately():
+    system = synthetic_system(n_residues=6, atoms_per_residue=4, seed=1)
+    cfg = MDOperatorConfig.small(learned_topology_conditioning=True, fno_post_layers=2)
+    torch.manual_seed(0)
+    model = MDPropagator(cfg).eval()
+    y, sigma, state = _inputs(system, cfg)
+    kw = dict(system=system, state=state, lag_ps=torch.full((1,), 1000.0))
+
+    with torch.no_grad():
+        base = model(y, sigma, **kw)
+        for p in model.spectral[0].parameters():
+            p.add_(0.05 * torch.randn_like(p))
+        first = model(y, sigma, **kw)
+        for p in model.spectral[1].parameters():
+            p.add_(0.05 * torch.randn_like(p))
+        both = model(y, sigma, **kw)
+
+    assert not torch.allclose(base, first, atol=1e-6), "the first block did nothing"
+    assert not torch.allclose(first, both, atol=1e-6), "the second block did nothing"
+
+
+@pytest.mark.unit
+def test_the_old_fno_layer_flag_still_means_one_post_layer():
+    cfg = MDOperatorConfig.small(learned_topology_conditioning=True, fno_layer=True)
+    assert cfg.fno_post_layers == 1
+    assert cfg.fno_layer is False, "the legacy flag should be normalized away"
+    assert len(MDPropagator(cfg).spectral) == 1
+
+
+@pytest.mark.unit
+def test_setting_both_spellings_inconsistently_is_an_error():
+    with pytest.raises(ValueError, match="old spelling"):
+        MDOperatorConfig.small(fno_layer=True, fno_post_layers=2)
+    # the consistent pair is accepted
+    assert MDOperatorConfig.small(fno_layer=True, fno_post_layers=1).fno_post_layers == 1
+
+
+@pytest.mark.unit
+def test_rejects_a_negative_post_depth():
+    with pytest.raises(ValueError, match="fno_post_layers"):
+        MDOperatorConfig.small(fno_post_layers=-1)
+
+
+@pytest.mark.unit
+def test_a_checkpoint_from_before_the_stack_still_loads():
+    """`spectral.*` became `spectral.0.*`; checkpoints must survive the rename."""
+    from md_operator.model.propagator import rekey_legacy_spectral
+
+    cfg = MDOperatorConfig.small(learned_topology_conditioning=True, fno_post_layers=1)
+    model = MDPropagator(cfg)
+    flat = {
+        ("spectral." + k[len("spectral.0.") :] if k.startswith("spectral.0.") else k): v
+        for k, v in model.state_dict().items()
+    }
+    assert any(k.startswith("spectral.") and not k.split(".")[1].isdigit() for k in flat)
+
+    fresh = MDPropagator(cfg)
+    fresh.load_state_dict(rekey_legacy_spectral(flat))  # strict: must match exactly
+
+    # already-indexed and pre-stack names are left alone
+    untouched = {"spectral.0.norm.weight": 1, "spectral_pre.0.norm.weight": 2, "token_norm.weight": 3}
+    assert rekey_legacy_spectral(untouched) == untouched

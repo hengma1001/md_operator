@@ -50,7 +50,11 @@ class MDOperatorConfig:
     #: denoiser cannot supply, so a checkpoint trained without it will not load
     #: into a model built with it. Zero-initialized when on, so a warm start
     #: still begins as the pretrained function.
+    #: Deprecated spelling of ``fno_post_layers=1``. Kept so configs and
+    #: checkpoints written before the slot took a count still load.
     fno_layer: bool = False
+    #: Fourier layers between the token transformer and the atom decoder.
+    fno_post_layers: int = 0
     #: Fourier layers between the atom encoder and the token transformer, as a
     #: stack of residual blocks. Distinct from ``fno_layer``, which is the
     #: single block after the transformer: these see token features before any
@@ -151,9 +155,18 @@ class MDOperatorConfig:
             self.sigma_data = 1.0 if self.target == "displacement" else 16.0
         if self.sigma_data <= 0:
             raise ValueError(f"sigma_data must be positive, got {self.sigma_data}")
-        if self.fno_pre_layers < 0:
-            raise ValueError(f"fno_pre_layers cannot be negative, got {self.fno_pre_layers}")
-        if self.fno_layer or self.fno_pre_layers:
+        if self.fno_layer:
+            if self.fno_post_layers not in (0, 1):
+                raise ValueError(
+                    f"fno_layer=True is the old spelling of fno_post_layers=1, but fno_post_layers "
+                    f"is {self.fno_post_layers}; set only fno_post_layers"
+                )
+            self.fno_post_layers = 1
+            self.fno_layer = False
+        for name in ("fno_pre_layers", "fno_post_layers"):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} cannot be negative, got {getattr(self, name)}")
+        if self.fno_post_layers or self.fno_pre_layers:
             if self.fno_modes < 1:
                 raise ValueError(f"fno_modes must be at least 1, got {self.fno_modes}")
             if self.fno_width < 1:

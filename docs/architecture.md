@@ -117,10 +117,10 @@ mean.
 conditioning on `s`, over `c_token=768` with a `c_z=256` pair representation.
 This is 91% of the parameters.
 
-**Optional Fourier layers.** There are two slots, both residual on `a_tok` and
-both off by default: `fno_pre_layers=N` puts a stack of `N` blocks between the
-atom encoder and the token transformer, and `fno_layer=True` puts a single
-block between the transformer and the decoder. See section 3.1.
+**Optional Fourier layers.** Two slots, both residual on `a_tok`, both a stack
+of `N` blocks, both off by default: `fno_pre_layers` between the atom encoder
+and the token transformer, `fno_post_layers` between the transformer and the
+decoder. See section 3.1.
 
 **AtomDecoder.** Broadcasts token features back to atoms, adds the encoder's
 skip connections, runs three more SWA blocks and reads out a `[B, A, 3]` update.
@@ -148,7 +148,15 @@ mixing happens relative to attention:
 | slot | config | position |
 | --- | --- | --- |
 | pre | `fno_pre_layers: N` | after the encoder's scatter to tokens and the `s` injection, before the token transformer |
-| post | `fno_layer: true` | after the token transformer, before the decoder |
+| post | `fno_post_layers: N` | after the token transformer, before the decoder |
+
+`fno_layer: true` is the old spelling of `fno_post_layers: 1` and still works;
+it is normalized away at config construction, and setting it alongside a
+different `fno_post_layers` is an error rather than a silent precedence rule.
+Checkpoints written before the post slot took a count name their parameters
+`spectral.*` rather than `spectral.0.*`;
+`model.propagator.rekey_legacy_spectral` renames them on load, so
+`runs/bba_1fme_fno` still opens.
 
 The pre stack is placed after `s` is added rather than before, so those blocks
 see the noise level and the lag -- the conditioning the operator is defined by
@@ -387,6 +395,8 @@ identity, rather than from a perturbed model. The trainer gives these heads a
 | *(optional)* `SpectralMixing`, per block | *0.74M* | *0.6%* |
 | *total with `fno_layer=True`* | *132.6M* | |
 | *total with `fno_pre_layers=2`* | *133.4M* | |
+
+Both stacks are linear in depth, asserted rather than assumed.
 
 Counts are for the default config, where `lag_conditioning` and
 `flow_time_conditioning` are on and `temperature_conditioning` is off; turning

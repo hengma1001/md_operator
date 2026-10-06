@@ -66,7 +66,7 @@ from .blocks import (
 )
 from .conditioning import OperatorConditioning
 
-__all__ = ["MDPropagator", "load_pretrained_denoiser"]
+__all__ = ["MDPropagator", "load_pretrained_denoiser", "rekey_legacy_spectral"]
 
 
 class AtomEncoder(nn.Module):
@@ -224,15 +224,14 @@ class MDPropagator(nn.Module):
             )
             for _ in range(cfg.fno_pre_layers)
         )
-        self.spectral = (
+        self.spectral = nn.ModuleList(
             SpectralMixing(
                 cfg.c_token,
                 width=cfg.fno_width,
                 n_modes=cfg.fno_modes,
                 zero_init=cfg.zero_init_new_heads,
             )
-            if cfg.fno_layer
-            else None
+            for _ in range(cfg.fno_post_layers)
         )
 
     # ------------------------------------------------------------ inspection --
@@ -372,9 +371,9 @@ class MDPropagator(nn.Module):
             a_tok = a_tok + block(a_tok, token_mask)
         a_tok = self.token_transformer(a_tok, s, z, attention_mask=token_mask)
         a_tok = self.token_norm(a_tok)
-        if self.spectral is not None:
-            # global mixing along the chain, as a residual, before going back to atoms
-            a_tok = a_tok + self.spectral(a_tok, token_mask)
+        # global mixing along the chain, as residuals, before going back to atoms
+        for block in self.spectral:
+            a_tok = a_tok + block(a_tok, token_mask)
 
         update = self.atom_decoder(a_tok, q_skip, c_skip, attn_params, system.tok_idx)
 
@@ -402,6 +401,23 @@ _UPSTREAM_ALIASES = {
     "conditioning.t_norm.bias": "conditioning.scalars.flow_time.norm.bias",
     "conditioning.t_proj.weight": "conditioning.scalars.flow_time.proj.weight",
 }
+
+
+def rekey_legacy_spectral(state: dict) -> dict:
+    """Map a pre-stack checkpoint's flat ``spectral.*`` keys onto ``spectral.0.*``.
+
+    The post-transformer slot was a single optional module before it took a
+    count, so its parameters were named ``spectral.norm.weight`` and so on.
+    Making it a ``ModuleList`` renumbers them, which would make every checkpoint
+    trained with ``fno_layer: true`` fail to load. This renames them on the way
+    in; ``spectral_pre.*`` and already-indexed ``spectral.<n>.*`` are untouched.
+    """
+    out = {}
+    for k, v in state.items():
+        if k.startswith("spectral.") and not k.split(".")[1].isdigit():
+            k = "spectral.0." + k[len("spectral.") :]
+        out[k] = v
+    return out
 
 
 def load_pretrained_denoiser(
