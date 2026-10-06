@@ -190,6 +190,7 @@ class MDPropagator(nn.Module):
         "conditioning.topology.",
         "atom_encoder.state_linear.",
         "spectral.",
+        "spectral_pre.",
     )
 
     def __init__(self, config: MDOperatorConfig | None = None, **overrides) -> None:
@@ -214,6 +215,15 @@ class MDPropagator(nn.Module):
         )
         self.s_step_norm = nn.LayerNorm(cfg.c_token)
         self.token_norm = nn.LayerNorm(cfg.c_token)
+        self.spectral_pre = nn.ModuleList(
+            SpectralMixing(
+                cfg.c_token,
+                width=cfg.fno_width,
+                n_modes=cfg.fno_modes,
+                zero_init=cfg.zero_init_new_heads,
+            )
+            for _ in range(cfg.fno_pre_layers)
+        )
         self.spectral = (
             SpectralMixing(
                 cfg.c_token,
@@ -355,6 +365,11 @@ class MDPropagator(nn.Module):
         )
 
         a_tok = a_tok + self.s_to_token(self.s_step_norm(s))
+        # Global mixing along the chain *before* attention. Placed after the `s`
+        # injection rather than before it so these blocks see the noise level and
+        # the lag, which is what the model is conditioned on.
+        for block in self.spectral_pre:
+            a_tok = a_tok + block(a_tok, token_mask)
         a_tok = self.token_transformer(a_tok, s, z, attention_mask=token_mask)
         a_tok = self.token_norm(a_tok)
         if self.spectral is not None:

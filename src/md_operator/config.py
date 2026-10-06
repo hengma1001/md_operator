@@ -51,6 +51,12 @@ class MDOperatorConfig:
     #: into a model built with it. Zero-initialized when on, so a warm start
     #: still begins as the pretrained function.
     fno_layer: bool = False
+    #: Fourier layers between the atom encoder and the token transformer, as a
+    #: stack of residual blocks. Distinct from ``fno_layer``, which is the
+    #: single block after the transformer: these see token features before any
+    #: attention has run, so they mix globally along the chain first and let
+    #: attention refine, rather than the other way round. 0 disables them.
+    fno_pre_layers: int = 0
     #: Retained low Fourier modes along the residue axis. Fixed count is what
     #: makes the layer resolution-independent: the same kernel acts on a
     #: 40-residue domain and a 100-residue one.
@@ -145,7 +151,9 @@ class MDOperatorConfig:
             self.sigma_data = 1.0 if self.target == "displacement" else 16.0
         if self.sigma_data <= 0:
             raise ValueError(f"sigma_data must be positive, got {self.sigma_data}")
-        if self.fno_layer:
+        if self.fno_pre_layers < 0:
+            raise ValueError(f"fno_pre_layers cannot be negative, got {self.fno_pre_layers}")
+        if self.fno_layer or self.fno_pre_layers:
             if self.fno_modes < 1:
                 raise ValueError(f"fno_modes must be at least 1, got {self.fno_modes}")
             if self.fno_width < 1:

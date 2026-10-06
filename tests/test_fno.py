@@ -190,3 +190,113 @@ def test_equivariance_survives_the_fourier_layer():
     a = propagate(flow, system, hist, generator=torch.Generator().manual_seed(1), **kw)
     b = propagate(flow, system, move(hist, rot, trans), generator=torch.Generator().manual_seed(1), **kw)
     assert torch.allclose(move(a, rot, trans), b, atol=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# the pre-transformer stack
+# ---------------------------------------------------------------------------
+
+
+def _precfg(n=2, **kw):
+    return MDOperatorConfig.small(learned_topology_conditioning=True, fno_pre_layers=n, **kw)
+
+
+@pytest.mark.unit
+def test_pre_layers_are_a_stack_whose_size_follows_the_config():
+    for n in (0, 1, 3):
+        model = MDPropagator(_precfg(n))
+        assert len(model.spectral_pre) == n
+        assert all(isinstance(b, SpectralMixing) for b in model.spectral_pre)
+
+
+@pytest.mark.unit
+def test_pre_layers_cost_one_block_each():
+    base = MDPropagator(MDOperatorConfig.small(learned_topology_conditioning=True)).num_parameters()
+    one = MDPropagator(_precfg(1)).num_parameters()
+    three = MDPropagator(_precfg(3)).num_parameters()
+    assert three - base == 3 * (one - base), "stack cost should be linear in depth"
+
+
+@pytest.mark.unit
+def test_zero_init_keeps_the_pre_stack_a_no_op():
+    """Same warm-start guarantee as the post-transformer layer."""
+    system = synthetic_system(n_residues=6, atoms_per_residue=4, seed=1)
+    off = MDOperatorConfig.small(learned_topology_conditioning=True)
+    torch.manual_seed(0)
+    without = MDPropagator(off).eval()
+    torch.manual_seed(0)
+    with_pre = MDPropagator(_precfg(2)).eval()
+    with_pre.load_state_dict(without.state_dict(), strict=False)
+
+    y, sigma, state = _inputs(system, off)
+    kw = dict(system=system, state=state, lag_ps=torch.full((1,), 1000.0))
+    with torch.no_grad():
+        torch.testing.assert_close(without(y, sigma, **kw), with_pre(y, sigma, **kw), rtol=0, atol=0)
+
+
+@pytest.mark.unit
+def test_each_pre_block_contributes_separately():
+    """Two blocks must not collapse to one; perturbing either has to be visible."""
+    system = synthetic_system(n_residues=6, atoms_per_residue=4, seed=1)
+    cfg = _precfg(2)
+    torch.manual_seed(0)
+    model = MDPropagator(cfg).eval()
+    y, sigma, state = _inputs(system, cfg)
+    kw = dict(system=system, state=state, lag_ps=torch.full((1,), 1000.0))
+
+    with torch.no_grad():
+        base = model(y, sigma, **kw)
+        for p in model.spectral_pre[0].parameters():
+            p.add_(0.05 * torch.randn_like(p))
+        first = model(y, sigma, **kw)
+        for p in model.spectral_pre[1].parameters():
+            p.add_(0.05 * torch.randn_like(p))
+        both = model(y, sigma, **kw)
+
+    assert not torch.allclose(base, first, atol=1e-6), "the first block did nothing"
+    assert not torch.allclose(first, both, atol=1e-6), "the second block did nothing"
+
+
+@pytest.mark.unit
+def test_pre_and_post_layers_are_separate_parameters():
+    model = MDPropagator(_precfg(2, fno_layer=True))
+    names = set(model.new_head_parameter_names())
+    assert any(n.startswith("spectral_pre.0.") for n in names)
+    assert any(n.startswith("spectral_pre.1.") for n in names)
+    assert any(n.startswith("spectral.") and not n.startswith("spectral_pre") for n in names)
+
+
+@pytest.mark.unit
+def test_equivariance_survives_the_pre_stack():
+    from md_operator.model import FlowOperator
+    from md_operator.model.geometry import random_rotations
+    from md_operator.rollout import propagate
+
+    system = synthetic_system(n_residues=6, atoms_per_residue=4, seed=1)
+    torch.manual_seed(0)
+    model = MDPropagator(_precfg(2, fno_layer=True)).eval()
+    with torch.no_grad():
+        for block in list(model.spectral_pre) + [model.spectral]:
+            for p in block.parameters():
+                p.add_(0.05 * torch.randn_like(p))
+
+    def move(x, rot, trans):
+        shape = x.shape
+        flat = x.reshape(shape[0], -1, 3)
+        return (torch.einsum("bij,bnj->bni", rot, flat) + trans[:, None, :]).reshape(shape)
+
+    flow = FlowOperator(model)
+    hist = torch.randn(1, 2, system.num_atoms, 3) * 2.0
+    rot = random_rotations(1, torch.float32, torch.device("cpu"))
+    trans = torch.tensor([[-4.0, 9.0, 2.5]])
+    kw = dict(lag_ps=25.0, steps=4, sampler="heun")
+
+    a = propagate(flow, system, hist, generator=torch.Generator().manual_seed(1), **kw)
+    b = propagate(flow, system, move(hist, rot, trans), generator=torch.Generator().manual_seed(1), **kw)
+    assert torch.allclose(move(a, rot, trans), b, atol=1e-3)
+
+
+@pytest.mark.unit
+def test_rejects_a_negative_stack_depth():
+    with pytest.raises(ValueError, match="fno_pre_layers"):
+        MDOperatorConfig.small(fno_pre_layers=-1)

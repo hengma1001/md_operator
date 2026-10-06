@@ -96,7 +96,7 @@ equivariance for the cost of two Kabsch solves.
 Three stages, atom -> token -> atom, which is the ESMFold2 all-atom diffusion
 denoiser's shape, preserved name-for-name so its pretrained weights load.
 
-![Atom-token-atom backbone with conditioning, the optional Fourier layer, and EDM preconditioning](figures/model_backbone.svg)
+![Atom-token-atom backbone with conditioning, both optional Fourier slots, and EDM preconditioning](figures/model_backbone.svg)
 
 **AtomEncoder.** Concatenates reference position, formal charge, mask, element
 one-hot and atom-name characters into `ATOM_FEATURE_DIM`, embeds to `c_atom`,
@@ -117,9 +117,10 @@ mean.
 conditioning on `s`, over `c_token=768` with a `c_z=256` pair representation.
 This is 91% of the parameters.
 
-**Optional Fourier layer.** With `fno_layer=True` a single FNO block sits
-between the token transformer and the decoder, as a residual on `a_tok`. See
-section 3.1.
+**Optional Fourier layers.** There are two slots, both residual on `a_tok` and
+both off by default: `fno_pre_layers=N` puts a stack of `N` blocks between the
+atom encoder and the token transformer, and `fno_layer=True` puts a single
+block between the transformer and the decoder. See section 3.1.
 
 **AtomDecoder.** Broadcasts token features back to atoms, adds the encoder's
 skip connections, runs three more SWA blocks and reads out a `[B, A, 3]` update.
@@ -140,6 +141,19 @@ a_tok -> LayerNorm -> lift to 128 -> zero-pad to 2L -> rFFT
                                         |
          <- project to 768 <- + local <- irFFT, crop to L
 ```
+
+Two slots are available, and the difference between them is *when* the global
+mixing happens relative to attention:
+
+| slot | config | position |
+| --- | --- | --- |
+| pre | `fno_pre_layers: N` | after the encoder's scatter to tokens and the `s` injection, before the token transformer |
+| post | `fno_layer: true` | after the token transformer, before the decoder |
+
+The pre stack is placed after `s` is added rather than before, so those blocks
+see the noise level and the lag -- the conditioning the operator is defined by
+-- instead of mixing raw token geometry. Both use the same `SpectralMixing`
+block and the same `fno_modes` / `fno_width`, so they cost 0.739M each.
 
 Four details are load-bearing, and three of them are about not breaking
 something that already works.
@@ -370,8 +384,9 @@ identity, rather than from a perturbed model. The trainer gives these heads a
 | **scalar conditioners** (`flow_time` + `lag`) | **0.39M** | **0.3%** |
 | everything else | 0.68M | 0.5% |
 | **total, default config** | **131.9M** | |
-| *(optional)* `SpectralMixing` | *0.74M* | *0.6%* |
+| *(optional)* `SpectralMixing`, per block | *0.74M* | *0.6%* |
 | *total with `fno_layer=True`* | *132.6M* | |
+| *total with `fno_pre_layers=2`* | *133.4M* | |
 
 Counts are for the default config, where `lag_conditioning` and
 `flow_time_conditioning` are on and `temperature_conditioning` is off; turning
