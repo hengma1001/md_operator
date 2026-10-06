@@ -186,10 +186,25 @@ attributable. 20,000 steps from the same warm start, scored with the same
 | coverage inside MD's band | 93% | 93% | 100% |
 | training time | **38 min** | **60 min** | -- |
 
-Every dynamics metric is unchanged within noise. The training loss was
-unchanged too -- 0.2356 against 0.2359 at step 1,000, 0.1968 against 0.1904 at
-step 4,000. The layer costs **55% more wall-clock** for 0.6% more parameters
-and buys nothing measurable.
+Every dynamics metric is unchanged within noise. The layer costs **55% more
+wall-clock** for 0.6% more parameters and buys nothing measurable downstream.
+
+![Training and validation loss for the baseline against the Fourier-layer run](figures/training_loss_fno.svg)
+
+The objective is the one place it *does* show, and only just. Over the last
+10,000 steps the Fourier run's loss is lower by 0.0013 +- 0.0002 -- a 0.9% gap
+whose spread is six times smaller than its mean, so it is systematic rather
+than noise -- and the final validation loss is 0.1488 against 0.1502. That is a
+real improvement in the thing being optimized, and it buys nothing in the lag
+response, the semigroup ratio, mobility, bond geometry, clashes or coverage.
+
+Which is the same lesson as the three failed penalties in
+[`training_scheme.md`](training_scheme.md), arriving from the other direction:
+there, terms that moved the loss a lot left the samples alone; here, a change
+that moves the loss slightly leaves them alone as well. On this model the
+training objective and the sampled metrics are only loosely coupled, and a
+0.9% loss improvement is not evidence of anything a user would notice.
+Regenerate the figure with `python examples/plot_training_loss.py`.
 
 One number looks different and is not claimed: the rollout collapses further
 toward the folded basin with the layer on (mean CA-RMSD 3.73 A against 4.65 A,
