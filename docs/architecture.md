@@ -196,21 +196,45 @@ flags and a different output directory, nothing else, so the comparison is
 attributable. 20,000 steps from the same warm start, scored with the same
 `eval_bba.py` invocation.
 
-| | baseline | `post x1` | `pre x2` | MD |
-| --- | --- | --- | --- | --- |
-| lag response | 78% [61, 100] | 79% [62, 101] | 80% [63, 103] | -- |
-| semigroup `composed/direct` | 1.081 | 1.073 | 1.043 | 1 |
-| bond RMS | 0.131 A | 0.126 A | 0.123 A | 0.046 A |
-| per-atom mobility, pearson | 0.815 | 0.810 | 0.819 | 1.0 |
-| coverage inside MD's band | 93% | 93% | 92% | 100% |
-| training time | 38 min | 60 min | 43 min | -- |
+| | baseline | `post x1` | `pre x2` | `pre2+post2` | MD |
+| --- | --- | --- | --- | --- | --- |
+| lag response | 78% [61,100] | 79% [62,101] | 80% [63,103] | 79% [62,102] | -- |
+| semigroup `composed/direct` | 1.081 | 1.073 | 1.043 | 1.060 | 1 |
+| **bond RMS** | **0.1309 A** | **0.1266 A** | **0.1222 A** | **0.1202 A** | 0.046 A |
+| per-atom mobility, pearson | 0.815 | 0.810 | 0.819 | 0.817 | 1.0 |
+| coverage inside MD's band | 93% | 93% | 92% | 94% | 100% |
+| training time | 38 min | 60 min | 43 min | 42 min | -- |
 
-Both placements were tried: one block after the token transformer, and two
-before it. Neither moves anything. The lag-response intervals overlap almost
-completely, and no other metric separates by more than its own run-to-run
-scatter. The semigroup ratio drifts toward 1 across the three (1.081, 1.073,
-1.043) but the intervals on those ratios are about +-0.055, so that ordering is
-not resolved either.
+**Everything dynamical is flat.** The lag-response intervals overlap almost
+completely. The semigroup ratio looked like it was drifting toward 1 across the
+first three (1.081, 1.073, 1.043), which is why the four-block run was worth
+making: it came back at 1.060, so the drift was the +-0.055 interval and not a
+trend.
+
+**Bond geometry is not flat, and the default sampling hid it.**
+`bonded_geometry` uses four start points, which on this project is the
+configuration that has produced wrong numbers before. Re-measured at 48 starts
+with a bootstrap over them:
+
+| | bond RMS | 95% CI | vs baseline |
+| --- | --- | --- | --- |
+| baseline | 0.1309 A | [0.1292, 0.1326] | -- |
+| `post x1` | 0.1266 A | [0.1253, 0.1280] | -0.0043 [-0.0065, -0.0021] |
+| `pre x2` | 0.1222 A | [0.1206, 0.1239] | -0.0087 [-0.0110, -0.0064] |
+| `pre2+post2` | 0.1202 A | [0.1188, 0.1216] | -0.0107 [-0.0129, -0.0085] |
+
+Monotone in the number of blocks, every difference significant, no interval
+overlapping another. Four blocks remove 8% of the bond RMS, or about 13% of
+the model's excess over MD's 0.046 A floor.
+
+**Two reasons not to read this as a win for the Fourier idea.** The blocks add
+parameters and depth, and nothing here is capacity-matched -- a plain
+transition block of the same size in the same slots might do as much, and that
+control has not been run. And the effect is on *local* geometry, which is the
+last thing a global mixing layer should be expected to improve; that mismatch
+is itself a reason to suspect capacity rather than spectral structure. What the
+four runs do establish is that the layer is harmless, nearly free, and that
+whatever it contributes does not reach any dynamical metric.
 
 Every dynamics metric is unchanged within noise, and the layer buys nothing
 measurable downstream.
