@@ -386,3 +386,80 @@ def test_a_checkpoint_from_before_the_stack_still_loads():
     # already-indexed and pre-stack names are left alone
     untouched = {"spectral.0.norm.weight": 1, "spectral_pre.0.norm.weight": 2, "token_norm.weight": 3}
     assert rekey_legacy_spectral(untouched) == untouched
+
+
+# ---------------------------------------------------------------------------
+# the capacity-matched control
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_the_control_block_matches_the_spectral_one_to_the_parameter():
+    """The control answers nothing unless the budgets are identical."""
+    from md_operator.model.blocks import PointwiseMixing
+
+    for width, modes in ((128, 16), (64, 8), (96, 12)):
+        spec = SpectralMixing(768, width=width, n_modes=modes)
+        ctrl = PointwiseMixing(768, width=width, n_modes=modes)
+        a = sum(p.numel() for p in spec.parameters())
+        b = sum(p.numel() for p in ctrl.parameters())
+        assert a == b, f"width {width}, modes {modes}: {a} vs {b}"
+
+
+@pytest.mark.unit
+def test_whole_models_match_across_block_types():
+    kw = dict(learned_topology_conditioning=True, fno_pre_layers=2, fno_post_layers=2)
+    spec = MDPropagator(MDOperatorConfig.small(fno_block="spectral", **kw)).num_parameters()
+    ctrl = MDPropagator(MDOperatorConfig.small(fno_block="pointwise", **kw)).num_parameters()
+    assert spec == ctrl
+
+
+@pytest.mark.unit
+def test_the_control_does_not_mix_tokens():
+    """That is the whole point of it: same budget, no communication along the chain."""
+    from md_operator.model.blocks import PointwiseMixing
+
+    torch.manual_seed(0)
+    block = PointwiseMixing(16, width=8, n_modes=4, zero_init=False).eval()
+    x = torch.randn(1, 12, 16)
+    mask = torch.ones(1, 12, dtype=torch.bool)
+    with torch.no_grad():
+        base = block(x, mask)
+        bumped = x.clone()
+        bumped[:, 5] = 10.0 * torch.randn(16, generator=torch.Generator().manual_seed(3))
+        after = block(bumped, mask)
+    moved = (after - base).abs().mean(-1)[0]
+    assert moved[5] > 0, "the perturbed token should respond"
+    assert torch.allclose(moved[torch.arange(12) != 5], torch.zeros(11), atol=1e-6), (
+        "a pointwise block must leave every other token untouched"
+    )
+
+    # the spectral block, by contrast, spreads it
+    torch.manual_seed(0)
+    spec = SpectralMixing(16, width=8, n_modes=4, zero_init=False).eval()
+    with torch.no_grad():
+        spread = (spec(bumped, mask) - spec(x, mask)).abs().mean(-1)[0]
+    assert spread[torch.arange(12) != 5].max() > 1e-6, "the spectral block should mix"
+
+
+@pytest.mark.unit
+def test_the_control_keeps_the_zero_init_warm_start():
+    system = synthetic_system(n_residues=6, atoms_per_residue=4, seed=1)
+    off = MDOperatorConfig.small(learned_topology_conditioning=True)
+    cfg = MDOperatorConfig.small(learned_topology_conditioning=True, fno_pre_layers=2,
+                                 fno_post_layers=2, fno_block="pointwise")
+    torch.manual_seed(0)
+    without = MDPropagator(off).eval()
+    torch.manual_seed(0)
+    with_ctrl = MDPropagator(cfg).eval()
+    with_ctrl.load_state_dict(without.state_dict(), strict=False)
+    y, sigma, state = _inputs(system, off)
+    kw = dict(system=system, state=state, lag_ps=torch.full((1,), 1000.0))
+    with torch.no_grad():
+        torch.testing.assert_close(without(y, sigma, **kw), with_ctrl(y, sigma, **kw), rtol=0, atol=0)
+
+
+@pytest.mark.unit
+def test_rejects_an_unknown_block_type():
+    with pytest.raises(ValueError, match="fno_block"):
+        MDOperatorConfig.small(fno_block="wavelet")

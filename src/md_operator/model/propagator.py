@@ -59,6 +59,7 @@ from .blocks import (
     MAX_CHARS,
     XYZ_DIMS,
     DiffusionTransformer,
+    PointwiseMixing,
     SpectralMixing,
     SWAAtomTransformer,
     gather_token_to_atom,
@@ -215,24 +216,18 @@ class MDPropagator(nn.Module):
         )
         self.s_step_norm = nn.LayerNorm(cfg.c_token)
         self.token_norm = nn.LayerNorm(cfg.c_token)
-        self.spectral_pre = nn.ModuleList(
-            SpectralMixing(
+        block_cls = {"spectral": SpectralMixing, "pointwise": PointwiseMixing}[cfg.fno_block]
+
+        def _block():
+            return block_cls(
                 cfg.c_token,
                 width=cfg.fno_width,
                 n_modes=cfg.fno_modes,
                 zero_init=cfg.zero_init_new_heads,
             )
-            for _ in range(cfg.fno_pre_layers)
-        )
-        self.spectral = nn.ModuleList(
-            SpectralMixing(
-                cfg.c_token,
-                width=cfg.fno_width,
-                n_modes=cfg.fno_modes,
-                zero_init=cfg.zero_init_new_heads,
-            )
-            for _ in range(cfg.fno_post_layers)
-        )
+
+        self.spectral_pre = nn.ModuleList(_block() for _ in range(cfg.fno_pre_layers))
+        self.spectral = nn.ModuleList(_block() for _ in range(cfg.fno_post_layers))
 
     # ------------------------------------------------------------ inspection --
     def new_head_parameter_names(self) -> list[str]:

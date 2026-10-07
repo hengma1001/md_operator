@@ -16,6 +16,9 @@ __all__ = ["MDOperatorConfig"]
 #: Target parameterizations understood by the propagator.
 TARGETS = ("displacement", "absolute")
 
+#: Block types that can fill the Fourier slots; see ``MDOperatorConfig.fno_block``.
+FNO_BLOCKS = ("spectral", "pointwise")
+
 
 @dataclass
 class MDOperatorConfig:
@@ -65,6 +68,12 @@ class MDOperatorConfig:
     #: makes the layer resolution-independent: the same kernel acts on a
     #: 40-residue domain and a 100-residue one.
     fno_modes: int = 16
+    #: Which block fills the two Fourier slots. ``"spectral"`` is the real
+    #: thing; ``"pointwise"`` is the capacity-matched control -- identical
+    #: shape and parameter count, no token mixing -- which exists to say
+    #: whether an improvement came from the Fourier structure or from the
+    #: parameters it brought with it.
+    fno_block: str = "spectral"
     #: Channel width the layer lifts to. The complex weight is
     #: ``[modes, width, width]``, so this is what keeps it at 0.7M parameters
     #: rather than 18.9M at the full token width.
@@ -163,6 +172,8 @@ class MDOperatorConfig:
                 )
             self.fno_post_layers = 1
             self.fno_layer = False
+        if self.fno_block not in FNO_BLOCKS:
+            raise ValueError(f"fno_block must be one of {FNO_BLOCKS}, got {self.fno_block!r}")
         for name in ("fno_pre_layers", "fno_post_layers"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} cannot be negative, got {getattr(self, name)}")

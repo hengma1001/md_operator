@@ -1,0 +1,122 @@
+# Train an MD operator on the DE Shaw BBA (1FME) folding trajectory.
+#
+#   python examples/prepare_folding_traj.py \
+#       /nfs/.../FoldingTraj/1FME-0/1FME-0-protein --out data/1FME-0_heavy.npy
+#   md-operator train examples/train_bba_1fme.yaml
+#
+# Why this dataset rather than mdCATH. The mdCATH runs hit three limits (see
+# docs/scope_and_limits.md); this removes two of them outright:
+#
+#   * one system, so no demand for cross-fold transferability -- which is well
+#     past published results for learned all-atom kernels;
+#   * 222.9 us at 200 ps resolution, containing many reversible folding events,
+#     so the transition statistics actually exist. Measured superposed
+#     heavy-atom displacement saturates by ~25 ns (2.80 A at 0.2 ns -> 7.58 A
+#     at 25 ns -> 9.53 A at 2 us), where mdCATH was still climbing at its
+#     longest lag, i.e. those kernels were fitted to unconverged data.
+#
+# It also makes this the first clean test of lag conditioning. On mdCATH the
+# gradient weight spanned 45:1 across conditions and nearly all of it was the
+# temperature axis, which is why temperature learned (4% -> 26%) and lag did
+# not (8% -> 9%). Here there is a single temperature, so the remaining spread
+# is lag-only and about 11.6:1.
+
+pretrained: /homes/heng.ma/Research/pkgs/mol_ensemble_gen/runs/finetune_v5_flow/checkpoint.pt
+
+# 1.114M frames; the last 10% is held out as a contiguous block of time. A
+# random frame split would leak -- a held-out frame sits 200 ps from a trained
+# neighbour. BBA folds and unfolds repeatedly, so the tail still contains both
+# states.
+data:
+  - name: 1FME-0_train
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/1FME-0/1FME-0-protein/1FME-0.pdb
+    trajectory: data/1FME-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 325.0
+    frame_end: 1003000
+
+val_data:
+  - name: 1FME-0_val
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/1FME-0/1FME-0-protein/1FME-0.pdb
+    trajectory: data/1FME-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 325.0
+    frame_start: 1003000
+
+model:
+  target: displacement
+  # The capacity-matched control for runs/bba_1fme_fno_both.
+  #
+  # That run put two Fourier blocks in each slot and cut bond RMS from 0.1309 A
+  # to 0.1202 A, significant and monotone in block count at 48 start points.
+  # But it added global mixing *and* 2.96M parameters of depth, and the effect
+  # landed on local geometry, which is the last thing a global mixer should
+  # improve. This run holds the budget fixed and removes only the mixing:
+  # `pointwise` is the same block with the FFT and its per-mode channel weight
+  # replaced by a two-layer MLP applied at every token independently.
+  #
+  # The match is exact, not approximate -- 134,851,206 parameters either way --
+  # so the two runs differ in one thing. If bond RMS falls here too, the
+  # Fourier structure was not the active ingredient and the slots are just
+  # depth.
+  fno_block: pointwise
+  fno_pre_layers: 2
+  fno_post_layers: 2
+  fno_modes: 16
+  fno_width: 128
+  # Measured: the log-uniform median lag is ~10 ns, where the superposed
+  # displacement is ~6 A.
+  sigma_data: 6.0
+  history_len: 2
+  lag_conditioning: true
+  lag_ref_ps: 10000.0          # 10 ns, the geometric-mean lag
+  # A single temperature, so there is nothing to condition on -- and leaving it
+  # off is what makes this a clean test of the lag axis.
+  temperature_conditioning: false
+  self_conditioning: true
+  superpose_window: true
+  # No ESMFold2 conditioning cache exists for 1FME. It matters little here: for
+  # a single system s_inputs is a constant the model absorbs immediately, and
+  # the warm start's real value is the all-atom stereochemistry in the atom
+  # stack, which still applies.
+  learned_topology_conditioning: true
+  state_position_scale: 16.0
+  state_velocity_scale: 6.0
+
+window:
+  # 1 to 2500 frames == 0.2 ns to 500 ns, log-uniform over 3.4 decades. The
+  # widest window spans 2 * 2500 frames against 1.0M, so no shortage of starts.
+  lag_frames_min: 1
+  lag_frames_max: 2500
+  lag_sampling: loguniform
+  history_spacing: lag
+
+loss:
+  weighting: edm
+  # mdCATH run 2 established that -1.2 (ESMFold2's structure-prediction band)
+  # starves the conditioning: it put the median sigma at 21% of the data scale.
+  # 0.0 puts it at sigma_data.
+  p_mean: 0.0
+  self_cond_prob: 0.5
+  # The PDB supplies real connectivity (255 bonds, 1.427 A mean), so this needs
+  # no inferred bonds, unlike the mdCATH path.
+  bond_weight: 0.05
+  semigroup_weight: 0.0
+
+train:
+  steps: 20000
+  batch_size: 32
+  lr: 5.0e-5
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 300
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  num_workers: 4
+  log_every: 50
+  val_every: 2000
+  val_batches: 20
+  ckpt_every: 5000
+  out_dir: runs/bba_1fme_ctrl_both
+  seed: 0
+  device: cuda

@@ -47,7 +47,9 @@ __all__ = [
     "SWAAtomBlock",
     "SWAAtomTransformer",
     "ScalarConditioner",
+    "PointwiseMixing",
     "SpectralMixing",
+    "matched_hidden",
     "SwiGLUFFN",
     "TransitionLayer",
     "build_3d_rope",
@@ -330,6 +332,67 @@ class SpectralMixing(nn.Module):
         if mask is not None:
             out = out * mask.unsqueeze(-1).to(out.dtype)
         return out
+
+
+class PointwiseMixing(nn.Module):
+    """The capacity-matched control for :class:`SpectralMixing`.
+
+    Same shape, same slots, same parameter count, no token mixing at all: the
+    Fourier transform and its per-mode channel weight are replaced by a
+    two-layer MLP applied independently at every token. Everything else --
+    LayerNorm, the lift to ``width``, the pointwise ``local`` branch, the
+    zero-initialized projection back -- is identical.
+
+    This exists to separate two explanations of the bond-geometry improvement
+    the Fourier blocks produced on BBA. They added global mixing *and* 0.74M
+    parameters of depth; if the same parameters with no mixing do as much, the
+    mixing was not the active ingredient.
+
+    The match is exact rather than approximate. The spectral weight holds
+    ``n_modes * width * width * 2`` reals; a two-layer MLP of hidden size
+    ``n_modes * width`` holds ``2 * width * (n_modes * width)``, which is the
+    same number. :func:`matched_hidden` is that arithmetic, and a test asserts
+    the two block types agree to the parameter.
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        *,
+        width: int = 128,
+        n_modes: int = 16,
+        eps: float = LAYER_NORM_EPS,
+        zero_init: bool = True,
+    ) -> None:
+        super().__init__()
+        if n_modes < 1:
+            raise ValueError(f"n_modes must be at least 1, got {n_modes}")
+        if width < 1:
+            raise ValueError(f"width must be at least 1, got {width}")
+        hidden = matched_hidden(width, n_modes)
+        self.norm = nn.LayerNorm(d_model, eps=eps)
+        self.lift = nn.Linear(d_model, width, bias=False)
+        self.up = nn.Linear(width, hidden, bias=False)
+        self.down = nn.Linear(hidden, width, bias=False)
+        self.local = nn.Linear(width, width, bias=False)
+        self.project = nn.Linear(width, d_model, bias=False)
+        if zero_init:
+            nn.init.zeros_(self.project.weight)
+
+    def forward(self, x: Tensor, mask: Tensor | None = None) -> Tensor:
+        h = self.norm(x)
+        if mask is not None:
+            h = h * mask.unsqueeze(-1).to(h.dtype)
+        h = self.lift(h)
+        out = self.project(self.local(h) + self.down(F.gelu(self.up(h))))
+        if mask is not None:
+            out = out * mask.unsqueeze(-1).to(out.dtype)
+        return out
+
+
+def matched_hidden(width: int, n_modes: int) -> int:
+    """MLP hidden size that matches a spectral weight's parameter count."""
+    return n_modes * width
 
 
 class SwiGLUFFN(nn.Module):
