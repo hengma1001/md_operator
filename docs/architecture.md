@@ -227,14 +227,42 @@ Monotone in the number of blocks, every difference significant, no interval
 overlapping another. Four blocks remove 8% of the bond RMS, or about 13% of
 the model's excess over MD's 0.046 A floor.
 
-**Two reasons not to read this as a win for the Fourier idea.** The blocks add
-parameters and depth, and nothing here is capacity-matched -- a plain
-transition block of the same size in the same slots might do as much, and that
-control has not been run. And the effect is on *local* geometry, which is the
-last thing a global mixing layer should be expected to improve; that mismatch
-is itself a reason to suspect capacity rather than spectral structure. What the
-four runs do establish is that the layer is harmless, nearly free, and that
-whatever it contributes does not reach any dynamical metric.
+#### The control says it was capacity, not Fourier
+
+The bond-RMS effect was suspicious in a specific way: the blocks added global
+mixing *and* 2.96M parameters of depth, and the improvement landed on *local*
+geometry, which is the last thing a global mixer should improve. So
+`fno_block: pointwise` fills the same slots with the same block minus the
+mixing -- the FFT and its per-mode channel weight become a two-layer MLP
+applied at each token independently. The parameter count is matched exactly,
+134,851,206 either way, so the two runs differ in one thing.
+
+| | bond RMS | 95% CI | vs baseline |
+| --- | --- | --- | --- |
+| baseline | 0.1309 A | [0.1292, 0.1326] | -- |
+| `pre2+post2`, spectral | 0.1202 A | [0.1188, 0.1216] | -0.0107 [-0.0129, -0.0085] |
+| `pre2+post2`, **pointwise control** | **0.1197 A** | [0.1183, 0.1212] | -0.0112 [-0.0134, -0.0089] |
+
+Bootstrapped against each other over the same start points, spectral minus
+control is **+0.00047 [-0.00149, +0.00241] -- not separated**. The control is
+if anything marginally better. Every other metric agrees: lag response 81%
+[64, 104] against 79% [62, 102], semigroup 1.055 against 1.060, mobility 0.812
+against 0.817, coverage 96% against 94%.
+
+**So the Fourier structure is not the active ingredient.** What improved bond
+geometry was 2.96M extra parameters in those positions; the spectral mixing
+contributed nothing measurable on top. On this system the FFT, the mode
+truncation, the zero-padding and the autocast-disabled float32 region are
+complexity that buys nothing, and a plain MLP of the same size does the same
+job.
+
+That verdict is scoped to BBA. 28 residues means the token transformer's
+attention is already global over every token, so the one thing the Fourier
+block offers -- global mixing at `O(L log L)` instead of `O(L^2)` -- is
+worthless against an `O(L^2)` of 784. The experiment that would actually test
+the layer needs a protein long enough for attention to be the bottleneck. Until
+then the honest summary is: correctly implemented, nearly free, harmless, and
+indistinguishable from spending the same parameters on depth.
 
 Every dynamics metric is unchanged within noise, and the layer buys nothing
 measurable downstream.
