@@ -52,6 +52,11 @@ def main() -> None:
     parser.add_argument("--native-pdb", default=NATIVE_PDB)
     parser.add_argument("--traj", default=TRAJ)
     parser.add_argument("--val-start", type=int, default=VAL_START)
+    parser.add_argument("--temperature", type=float, default=325.0,
+                        help="of the reference simulation; sets kT in the free-energy comparisons")
+    parser.add_argument("--folded-threshold", type=float, default=FOLDED_THRESHOLD_A,
+                        help="CA-RMSD to native below which a frame counts as folded")
+    parser.add_argument("--name", default="1FME-0_val")
     parser.add_argument("--lags", default="1,5,25,125,625", help="in frames; 200 ps each")
     parser.add_argument("--lag-starts", type=int, default=48, help="start points per lag; 8 is far too few for the response ratio")
     parser.add_argument("--semigroup-lag", type=int, default=25, help="short lag in frames; the long one is twice it")
@@ -77,7 +82,7 @@ def main() -> None:
 
     system, _ = from_pdb(args.pdb)
     coords = np.load(args.traj, mmap_mode="r")[args.val_start :]
-    source = TrajectorySource(coords, system, frame_interval_ps=dt, temperature_k=325.0, name="1FME-0_val")
+    source = TrajectorySource(coords, system, frame_interval_ps=dt, temperature_k=args.temperature, name=args.name)
     system = system.to(args.device)
 
     # C-alpha, matched by residue order, is the unambiguous way to compare an
@@ -180,12 +185,12 @@ def main() -> None:
         source,
         native=native,
         subset=ca_subset,
-        folded_threshold_A=FOLDED_THRESHOLD_A,
+        folded_threshold_A=args.folded_threshold,
         lag=args.rollout_lag,
         n_steps=args.coverage_steps,
     )
     print(
-        f"\n=== 5. conformational coverage: CA-RMSD to native (< {FOLDED_THRESHOLD_A} A = folded),"
+        f"\n=== 5. conformational coverage: CA-RMSD to native (< {args.folded_threshold} A = folded),"
         f" {args.coverage_steps} steps x 8 replicas ==="
     )
     print(
