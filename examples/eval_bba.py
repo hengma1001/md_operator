@@ -52,6 +52,7 @@ def main() -> None:
     parser.add_argument("--native-pdb", default=NATIVE_PDB)
     parser.add_argument("--traj", default=TRAJ)
     parser.add_argument("--val-start", type=int, default=VAL_START)
+    parser.add_argument("--val-end", type=int, default=None, help="exclusive; default is the end of the file")
     parser.add_argument("--temperature", type=float, default=325.0,
                         help="of the reference simulation; sets kT in the free-energy comparisons")
     parser.add_argument("--folded-threshold", type=float, default=FOLDED_THRESHOLD_A,
@@ -81,7 +82,7 @@ def main() -> None:
     import mdtraj as md
 
     system, _ = from_pdb(args.pdb)
-    coords = np.load(args.traj, mmap_mode="r")[args.val_start :]
+    coords = np.load(args.traj, mmap_mode="r")[args.val_start : args.val_end]
     source = TrajectorySource(coords, system, frame_interval_ps=dt, temperature_k=args.temperature, name=args.name)
     system = system.to(args.device)
 
