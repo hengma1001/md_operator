@@ -1,0 +1,380 @@
+# Train an MD operator on NuG2 (Protein G), DESRES trajectory 0.
+#
+# 370 us at 200 ps, 1,849,251 frames, 56 residues, 435 heavy atoms, 350 K,
+# reversible folding. Against BBA this is 1.7x the atoms, 2x the chain and
+# 1.7x the simulated time. The topology comes from mae_to_pdb.py: this set
+# ships no PDB.
+#
+# THE SPLIT IS INTERLEAVED, AND HAS TO BE. A single held-out tail does not work
+# here: NuG2 folds and unfolds on a ~40 us timescale and happens to leave the
+# folded basin late, so the last 20% of the trajectory is 0.9% folded against
+# 61% for the first 80%. A model trained on one ensemble and scored on the
+# other produces numbers that measure the distribution shift, not the model.
+#
+# So the trajectory is cut into 40 contiguous blocks of 46,231 frames
+# (9.2 us each) and every fifth one is held out -- blocks
+# [4, 9, 14, 19, 24, 29, 34, 39]. That gives 20% validation with a folded fraction of 46.6%
+# against the training set's 49.9%, a gap of 3 points rather than 60. Blocks
+# are 9 us against a longest lag of 0.5 us, so a window
+# essentially never straddles a boundary and validation frames are still
+# trajectory the model has not seen.
+#
+# Measured displacement on this trajectory, superposed heavy-atom RMS:
+#   0.2 ns 2.07 A -> 1 ns 2.50 -> 5 ns 3.10 -> 25 ns 3.98 -> 125 ns 4.66
+#   -> 500 ns 5.76. Pooled log-uniformly that is ~3.9, hence sigma_data 4.0.
+#   Lower than BBA's 6.0 despite the larger chain, because BBA is folded only
+#   4% of the time and spends the rest unfolded and mobile.
+
+data:
+  - name: NuG2_train_00
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 0
+    frame_end: 46231
+  - name: NuG2_train_01
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 46231
+    frame_end: 92463
+  - name: NuG2_train_02
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 92463
+    frame_end: 138694
+  - name: NuG2_train_03
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 138694
+    frame_end: 184925
+  - name: NuG2_train_05
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 231156
+    frame_end: 277388
+  - name: NuG2_train_06
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 277388
+    frame_end: 323619
+  - name: NuG2_train_07
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 323619
+    frame_end: 369850
+  - name: NuG2_train_08
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 369850
+    frame_end: 416081
+  - name: NuG2_train_10
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 462313
+    frame_end: 508544
+  - name: NuG2_train_11
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 508544
+    frame_end: 554775
+  - name: NuG2_train_12
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 554775
+    frame_end: 601007
+  - name: NuG2_train_13
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 601007
+    frame_end: 647238
+  - name: NuG2_train_15
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 693469
+    frame_end: 739700
+  - name: NuG2_train_16
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 739700
+    frame_end: 785932
+  - name: NuG2_train_17
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 785932
+    frame_end: 832163
+  - name: NuG2_train_18
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 832163
+    frame_end: 878394
+  - name: NuG2_train_20
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 924626
+    frame_end: 970857
+  - name: NuG2_train_21
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 970857
+    frame_end: 1017088
+  - name: NuG2_train_22
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1017088
+    frame_end: 1063319
+  - name: NuG2_train_23
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1063319
+    frame_end: 1109551
+  - name: NuG2_train_25
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1155782
+    frame_end: 1202013
+  - name: NuG2_train_26
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1202013
+    frame_end: 1248244
+  - name: NuG2_train_27
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1248244
+    frame_end: 1294476
+  - name: NuG2_train_28
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1294476
+    frame_end: 1340707
+  - name: NuG2_train_30
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1386938
+    frame_end: 1433170
+  - name: NuG2_train_31
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1433170
+    frame_end: 1479401
+  - name: NuG2_train_32
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1479401
+    frame_end: 1525632
+  - name: NuG2_train_33
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1525632
+    frame_end: 1571863
+  - name: NuG2_train_35
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1618095
+    frame_end: 1664326
+  - name: NuG2_train_36
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1664326
+    frame_end: 1710557
+  - name: NuG2_train_37
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1710557
+    frame_end: 1756788
+  - name: NuG2_train_38
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1756788
+    frame_end: 1803020
+
+val_data:
+  - name: NuG2_val_04
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 184925
+    frame_end: 231156
+  - name: NuG2_val_09
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 416081
+    frame_end: 462313
+  - name: NuG2_val_14
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 647238
+    frame_end: 693469
+  - name: NuG2_val_19
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 878394
+    frame_end: 924626
+  - name: NuG2_val_24
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1109551
+    frame_end: 1155782
+  - name: NuG2_val_29
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1340707
+    frame_end: 1386938
+  - name: NuG2_val_34
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1571863
+    frame_end: 1618095
+  - name: NuG2_val_39
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb
+    trajectory: data/NuG2-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 350.0
+    frame_start: 1803020
+    frame_end: 1849251
+
+model:
+  target: displacement
+  # Measured: the log-uniform median lag is ~10 ns, where the superposed
+  # displacement is ~6 A.
+  sigma_data: 4.0
+  history_len: 2
+  lag_conditioning: true
+  lag_ref_ps: 10000.0          # 10 ns, the geometric-mean lag
+  # A single temperature, so there is nothing to condition on -- and leaving it
+  # off is what makes this a clean test of the lag axis.
+  temperature_conditioning: false
+  self_conditioning: true
+  superpose_window: true
+  # No ESMFold2 conditioning cache exists for 1FME. It matters little here: for
+  # a single system s_inputs is a constant the model absorbs immediately, and
+  # the warm start's real value is the all-atom stereochemistry in the atom
+  # stack, which still applies.
+  learned_topology_conditioning: true
+  state_position_scale: 16.0
+  state_velocity_scale: 4.0
+
+window:
+  # 1 to 2500 frames == 0.2 ns to 500 ns, log-uniform over 3.4 decades. The
+  # widest window spans 2 * 2500 frames against 1.0M, so no shortage of starts.
+  lag_frames_min: 1
+  lag_frames_max: 2500
+  lag_sampling: loguniform
+  history_spacing: lag
+
+loss:
+  weighting: edm
+  # mdCATH run 2 established that -1.2 (ESMFold2's structure-prediction band)
+  # starves the conditioning: it put the median sigma at 21% of the data scale.
+  # 0.0 puts it at sigma_data.
+  p_mean: 0.0
+  self_cond_prob: 0.5
+  # The PDB supplies real connectivity (255 bonds, 1.427 A mean), so this needs
+  # no inferred bonds, unlike the mdCATH path.
+  bond_weight: 0.05
+  semigroup_weight: 0.0
+
+train:
+  # Doubled from 20,000, which is the budget BBA and Chignolin used.
+  #
+  # scope_and_limits.md 3.4 records NuG2 scoring worse than BBA on bond RMS
+  # (0.2659 A against 0.1309) under the *same* budget, while having 1.7x the
+  # atoms and 1.5x the windows per epoch. That leaves under-training and a
+  # structural size limit indistinguishable. This run separates them: if the
+  # gap closes materially at 2x, the budget was the problem; if it does not,
+  # the limit is in the model.
+  #
+  # The cosine schedule stretches with `steps`, so this is the same shape over
+  # a longer horizon rather than a different recipe.
+  steps: 40000
+  batch_size: 32
+  lr: 5.0e-5
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 300
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  num_workers: 4
+  log_every: 50
+  val_every: 2000
+  val_batches: 20
+  ckpt_every: 5000
+  out_dir: runs/nug2_long
+  seed: 0
+  device: cuda
