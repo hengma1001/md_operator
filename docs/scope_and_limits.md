@@ -185,6 +185,48 @@ model. Asking for a transferable kernel over 40–100 residue CATH domains is a
 large step past that, and should be treated as a research question rather than a
 tuning target.
 
+### 3.4 Quality falls off with chain length, and bond geometry falls off hardest
+
+Every result above this point is from two peptides: BBA (28 residues, 251 heavy
+atoms) and Chignolin (10 residues, 93). NuG2 / Protein G is the first system
+here large enough to say anything about scaling -- 56 residues, 435 heavy
+atoms, 370 us at 200 ps, reversible folding at 350 K -- trained and scored
+under the same recipe and the same budget as BBA.
+
+| | BBA, 28 res | NuG2, 56 res |
+| --- | --- | --- |
+| lag response, 0.2 -> 125 ns | 78% [61, 100] | 65% [50, 85] |
+| bond RMS at 5 ns | 0.1309 A [0.1292, 0.1326] | **0.2659 A** [0.2596, 0.2723] |
+| MD's own bond RMS | 0.046 A | 0.046 A |
+
+**Bond geometry is twice as bad**, with intervals that do not come close to
+touching. The model's excess over MD's floor goes from 0.085 A to 0.220 A, so
+doubling the chain nearly triples the error in the one thing a warm start from
+a structure-prediction denoiser was supposed to supply for free.
+
+**The lag response is not resolved.** 65% against 78% looks worse and the
+intervals still overlap across 61-85%, so the honest statement is that it
+leans down and is not established. Both numbers are pooled over start points,
+NuG2's over eight held-out blocks.
+
+Two caveats, pulling in opposite directions. The budget was *not* scaled with
+the system: both runs are 20,000 steps at batch 32, while NuG2 has 1.7x the
+atoms and 1.5x the windows per epoch, so some of this is plausibly
+under-training rather than a structural limit -- untested, and the cheapest
+next experiment. Against that, NuG2 is the *easier* dynamics problem in one
+respect: it is a stable folder whose MD moves less than BBA's in absolute
+terms (4.56 A against 8.02 A at 125 ns), because BBA is unfolded 96% of the
+time.
+
+Scoring NuG2 took its own fix. A held-out tail is the wrong split here: the
+protein folds and unfolds on a ~40 us timescale and leaves the folded basin
+late, so the last 20% of the trajectory is 0.9% folded against 61% for the
+first 80%. A model trained on one ensemble and scored on the other produces
+numbers that measure the shift. The trajectory is now cut into 40 blocks of
+9.2 us with every fifth held out, giving 46.6% folded in validation against
+49.9% in training, and `examples/eval_nug2.py` pools over all eight rather
+than trusting any one -- individual blocks run from 0% to 90% folded.
+
 ---
 
 ## 4. What this can realistically deliver
