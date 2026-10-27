@@ -199,24 +199,45 @@ under the same recipe and the same budget as BBA.
 | bond RMS at 5 ns | 0.1309 A [0.1292, 0.1326] | **0.2659 A** [0.2596, 0.2723] |
 | MD's own bond RMS | 0.046 A | 0.046 A |
 
-**Bond geometry is twice as bad**, with intervals that do not come close to
-touching. The model's excess over MD's floor goes from 0.085 A to 0.220 A, so
-doubling the chain nearly triples the error in the one thing a warm start from
-a structure-prediction denoiser was supposed to supply for free.
+At equal budget the bond geometry is twice as bad. **Most of that is
+under-training, not chain length.** Doubling the budget to 40,000 steps and
+changing nothing else:
 
-**The lag response is not resolved.** 65% against 78% looks worse and the
-intervals still overlap across 61-85%, so the honest statement is that it
-leans down and is not established. Both numbers are pooled over start points,
-NuG2's over eight held-out blocks.
+| NuG2 | 20,000 steps | 40,000 steps |
+| --- | --- | --- |
+| bond RMS at 5 ns | 0.2659 A [0.2596, 0.2723] | **0.1786 A** [0.1739, 0.1833] |
+| lag response | 65% [50, 85] | 67% [52, 88] |
+| validation `loss_bond` | 0.0515 | 0.0344 |
 
-Two caveats, pulling in opposite directions. The budget was *not* scaled with
-the system: both runs are 20,000 steps at batch 32, while NuG2 has 1.7x the
-atoms and 1.5x the windows per epoch, so some of this is plausibly
-under-training rather than a structural limit -- untested, and the cheapest
-next experiment. Against that, NuG2 is the *easier* dynamics problem in one
-respect: it is a stable folder whose MD moves less than BBA's in absolute
-terms (4.56 A against 8.02 A at 125 ns), because BBA is unfolded 96% of the
-time.
+Bond RMS falls 33% with separated intervals, and the training bond term falls
+by the same 33% -- one of the few times on this project that a training-loss
+improvement has carried through to a sampled metric at all. The lag response
+does not move.
+
+So the honest split is: **the bond-geometry gap was mostly budget, and the lag
+response is neither resolved nor budget-limited.** 65% and 67% against BBA's
+78% [61, 100] all overlap.
+
+What remains unresolved is whether NuG2 at 40,000 steps is still worse than
+BBA, because BBA has only ever been trained at 20,000 and may not be converged
+there either. The control -- BBA at the same 40,000 -- is the obvious next run
+and is currently blocked; see the note below. Until it exists, the residual
+0.1786 A against 0.1309 A should not be read as a size effect.
+
+One caveat points the other way regardless. NuG2 is the *easier* dynamics
+problem in one respect: it is a stable folder whose MD moves less than BBA's in
+absolute terms (4.56 A against 8.02 A at 125 ns), because BBA is unfolded 96%
+of the time.
+
+> **Reproducibility note.** Every config here warm-starts from
+> `mol_ensemble_gen/runs/finetune_v5_flow/checkpoint.pt`, which is no longer on
+> disk -- the sibling package's `runs/` was reorganized in late October 2026 and
+> no `finetune_v5*` path survives anywhere under `Research/`. All 16 training
+> configs reference it, so **no new training run can be made comparable to the
+> results in this document until it is restored.** Existing checkpoints and
+> every evaluation still work; only training is blocked. Substituting a
+> different pretrained checkpoint would silently break comparability with
+> everything above.
 
 Scoring NuG2 took its own fix. A held-out tail is the wrong split here: the
 protein folds and unfolds on a ~40 us timescale and leaves the folded basin
