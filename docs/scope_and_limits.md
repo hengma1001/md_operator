@@ -229,6 +229,27 @@ problem in one respect: it is a stable folder whose MD moves less than BBA's in
 absolute terms (4.56 A against 8.02 A at 125 ns), because BBA is unfolded 96%
 of the time.
 
+**The semigroup violation does not grow with chain length.** `G_2a = G_a . G_a`
+is the property that makes this an operator rather than a collection of
+unrelated conditional models, and it fails by a similar margin at every size
+tried. One step of 10 ns against two of 5 ns, pooled over start points and --
+for NuG2 -- over all eight held-out blocks:
+
+| system | residues | composed / direct | 95% CI |
+| --- | --- | --- | --- |
+| Chignolin | 10 | 1.100 | [1.014, 1.192] |
+| BBA | 28 | 1.081 | [1.026, 1.139] |
+| NuG2 | 56 | 1.056 | [1.002, 1.113] |
+
+Every interval excludes 1, so two short steps really do move further than one
+long one on all three. The point estimates fall as the chain grows, which is
+the opposite of what a compounding error would do, but the intervals overlap
+almost entirely and that ordering is not resolved. The safe reading is a
+persistent 5-10% violation that is a property of the method rather than of any
+one system, and that nothing so far -- including a training penalty that was
+debugged twice and finally made to work (see
+[`training_scheme.md`](training_scheme.md)) -- has moved.
+
 > **Reproducibility note.** Every config here warm-starts from
 > `mol_ensemble_gen/runs/finetune_v5_flow/checkpoint.pt`, which is no longer on
 > disk -- the sibling package's `runs/` was reorganized in late October 2026 and

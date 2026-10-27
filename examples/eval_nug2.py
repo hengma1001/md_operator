@@ -21,7 +21,14 @@ import torch
 
 from md_operator.data.features import from_pdb
 from md_operator.data.trajectory import TrajectorySource
-from md_operator.evaluation import Sampler, _bond_deviation, _md_reference, _starts, infer_bonds
+from md_operator.evaluation import (
+    Sampler,
+    _bond_deviation,
+    _md_reference,
+    _starts,
+    infer_bonds,
+    semigroup_consistency,
+)
 from md_operator.training import Trainer
 
 PDB = "/nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb"
@@ -54,6 +61,8 @@ def main() -> None:
     ap.add_argument("--samples", type=int, default=16)
     ap.add_argument("--ode-steps", type=int, default=32)
     ap.add_argument("--bond-lag", type=int, default=25)
+    ap.add_argument("--semigroup-lag", type=int, default=25, help="short lag in frames; long is twice it")
+    ap.add_argument("--semigroup-starts", type=int, default=8, help="per block")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
     lags = [int(v) for v in a.lags.split(",")]
@@ -74,6 +83,7 @@ def main() -> None:
     md_steps = {lag: [] for lag in lags}
     model_steps = {lag: [] for lag in lags}
     bond = []
+    sg_direct, sg_composed = [], []
 
     for bi, (lo, hi) in enumerate(blocks):
         src = TrajectorySource(coords[lo:hi], system, frame_interval_ps=DT, temperature_k=TEMPERATURE)
@@ -86,6 +96,13 @@ def main() -> None:
                 model_steps[lag].append(float(torch.sqrt((disp[:, mask] ** 2).sum(-1).mean())))
                 if lag == a.bond_lag:
                     bond.append(float(_bond_deviation(system.expand(drawn.shape[0]), drawn).mean()))
+        if a.semigroup_starts:
+            sg = semigroup_consistency(
+                sampler, system, src, lag=a.semigroup_lag,
+                n_starts=a.semigroup_starts, n_md_starts=256, seed=bi * 10**6,
+            )
+            sg_direct.append(np.asarray(sg["direct_values_A"]))
+            sg_composed.append(np.asarray(sg["composed_values_A"]))
         print(f"  block {bi + 1}/{len(blocks)} done", flush=True)
 
     print(f"\n=== step size vs lag, pooled over {len(blocks)} blocks ===")
@@ -104,6 +121,17 @@ def main() -> None:
           f"   -> {np.nanmedian(frac):.0f}% of required [{ci(frac[~np.isnan(frac)])[0]:.0f}%, "
           f"{ci(frac[~np.isnan(frac)])[1]:.0f}%]")
 
+    if sg_direct:
+        d, c = np.concatenate(sg_direct), np.concatenate(sg_composed)
+        ratio = boot(c, seed=4) / boot(d, seed=5)
+        lo, hi = ci(ratio)
+        short_ns = a.semigroup_lag * DT / 1000
+        print(f"\n=== semigroup: one step of {2 * short_ns:g} ns vs two of {short_ns:g} ns, "
+              f"pooled ({len(d)} samples) ===")
+        print(f"  direct {d.mean():.2f} A   composed {c.mean():.2f} A")
+        print(f"  composed / direct = {ratio.mean():.3f}  95% CI [{lo:.3f}, {hi:.3f}]"
+              f"   -> {'violated' if lo > 1 or hi < 1 else 'holds within noise'}")
+
     b = np.array(bond)
     bb = boot(b)
     print(f"\n=== bond RMS at {a.bond_lag * DT / 1000:g} ns, pooled ({len(b)} starts) ===")
@@ -117,6 +145,9 @@ def main() -> None:
                 "md_steps_A": {str(k): v for k, v in md_steps.items()},
                 "model_steps_A": {str(k): v for k, v in model_steps.items()},
                 "bond_rms_A": b.tolist(),
+                "semigroup": ({"direct_A": d.tolist(), "composed_A": c.tolist(),
+                               "ratio": float(ratio.mean()), "ratio_ci": ci(ratio)}
+                              if sg_direct else None),
                 "lag_response": {"md": float(mdr.mean()), "md_ci": ci(mdr),
                                  "model": float(mor.mean()), "model_ci": ci(mor),
                                  "fraction": float(np.nanmedian(frac)),

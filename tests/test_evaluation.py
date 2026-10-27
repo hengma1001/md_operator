@@ -366,3 +366,25 @@ def test_metrics_ask_the_model_for_the_lag_they_compare_against(monkeypatch, mod
     assert seen, "no sampler calls were made"
     expected = lag * source.frame_interval_ps
     assert all(v == expected for v in seen), f"expected {expected} ps, saw {sorted(set(seen))}"
+
+
+def test_semigroup_consistency_returns_the_raw_values_for_pooling(monkeypatch, model, system, source):
+    """A caller scoring disjoint slices must be able to pool, not average ratios.
+
+    On NuG2 the held-out blocks range from 0% to 90% folded, so a per-block
+    ratio carries that block's ensemble; pooling the underlying displacements
+    is the only way to get a number for the trajectory.
+    """
+    from md_operator import evaluation as ev
+
+    _patch_branches(monkeypatch, 1.0, 1.2)
+    sampler = ev.Sampler(model=model, device="cpu", n_samples=8, ode_steps=2)
+    out = ev.semigroup_consistency(sampler, system, source, lag=2, n_starts=4, n_md_starts=32)
+
+    for key in ("direct_values_A", "composed_values_A", "md_values_A"):
+        assert key in out, f"{key} missing"
+        assert np.asarray(out[key]).ndim == 1 and len(out[key]) > 0
+
+    assert len(out["direct_values_A"]) == out["n_starts"] * out["n_samples"]
+    assert np.isclose(np.mean(out["direct_values_A"]), out["direct_mean_A"])
+    assert np.isclose(np.mean(out["composed_values_A"]), out["composed_mean_A"])

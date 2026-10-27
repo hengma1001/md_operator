@@ -869,4 +869,10 @@ def semigroup_consistency(
         "composed_vs_md": c_md,
         "direct_vs_composed": d_c,
         "verdict": verdict,
+        # the raw per-sample displacements, so a caller scoring several
+        # disjoint slices of one trajectory can pool them rather than average
+        # ratios that each carry their own slice's ensemble
+        "direct_values_A": direct,
+        "composed_values_A": composed,
+        "md_values_A": md,
     }
