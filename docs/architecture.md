@@ -476,12 +476,12 @@ What is left is discretization. On BBA (`runs/bba_1fme_fixed`, 24 starts x 8
 samples at a 5 ns lag, paired on the seed, scored as RMSD to a 256-step
 reference; `examples/compare_ode_solvers.py`):
 
-| steps | `sigma`/karras | `t`/karras | `t`/linear |
-| --- | --- | --- | --- |
-| 4 | 1.992 A | **0.942 A** | 1.919 A |
-| 8 | 0.392 A | 0.386 A | 1.248 A |
-| 16 | 0.116 A | 0.125 A | 0.640 A |
-| 32 | 0.040 A | 0.041 A | 0.247 A |
+| steps | `sigma`/karras | `t`/karras | `t`/linear | `t`/shifted |
+| --- | --- | --- | --- | --- |
+| 4 | 1.992 A | **0.942 A** | 1.919 A | 1.134 A |
+| 8 | 0.392 A | 0.386 A | 1.248 A | 0.501 A |
+| 16 | 0.116 A | 0.125 A | 0.640 A | 0.179 A |
+| 32 | 0.040 A | 0.041 A | 0.247 A | 0.042 A |
 
 and the structures that come out of a four-step solve:
 
@@ -501,9 +501,18 @@ long rollouts are affordable.
 
 Note which part of "flow matching" is doing the work. Keeping the integration
 variable but taking flow matching's usual uniform-in-`t` grid is far worse at
-every step count — the geometric Karras placement is load-bearing, and
-`flow_time_grid`'s default keeps it precisely so the comparison above isolates
-the variable rather than confounding it with the grid.
+every step count, and the shift that is supposed to rescue it only narrows the
+gap — the geometric Karras placement is load-bearing, and `flow_time_grid`'s
+default keeps it precisely so the comparison above isolates the variable rather
+than confounding it with the grid.
+
+The `shifted` column is also a worked example of what a broken schedule looks
+like in this table. Before its endpoints were fixed it read 0.445 A at 16 steps
+and 0.518 A at 32 — *rising* with refinement, because the shift was applied to
+the times rather than to a unit interval and the grid stopped at
+`3*t_min/(1+2*t_min)` instead of `t_min`, leaving the sample noisy. An error
+that does not fall when steps are added is never discretization; it is a bug in
+the schedule. `test_every_schedule_actually_reaches_both_ends` is the guard.
 
 ### 6.4 The objective
 
