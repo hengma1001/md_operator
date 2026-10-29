@@ -52,6 +52,8 @@ def main() -> None:
     ap.add_argument("--pdb", default="/nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/1FME-0/1FME-0-protein/1FME-0.pdb")
     ap.add_argument("--traj", default="data/1FME-0_heavy.npy")
     ap.add_argument("--val-start", type=int, default=1_003_000)
+    ap.add_argument("--val-end", type=int, default=None,
+                    help="exclusive; use it to sit inside one held-out block rather than spanning many")
     ap.add_argument("--temperature", type=float, default=325.0)
     ap.add_argument("--lag", type=int, default=25, help="frames")
     ap.add_argument("--dt", type=float, default=200.0, help="ps per frame")
@@ -65,7 +67,7 @@ def main() -> None:
     step_counts = [int(v) for v in a.steps.split(",")]
 
     system, _ = from_pdb(a.pdb)
-    coords = np.load(a.traj, mmap_mode="r")[a.val_start:]
+    coords = np.load(a.traj, mmap_mode="r")[a.val_start:a.val_end]
     src = TrajectorySource(coords, system, frame_interval_ps=a.dt, temperature_k=a.temperature)
     system = system.to(a.device)
     infer_bonds(system)

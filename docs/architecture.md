@@ -483,26 +483,59 @@ reference; `examples/compare_ode_solvers.py`):
 | 16 | 0.116 A | 0.125 A | 0.640 A | 0.179 A |
 | 32 | 0.040 A | 0.041 A | 0.247 A | 0.042 A |
 
+Repeated on NuG2 (`runs/nug2_long`, 56 residues, inside one held-out block so
+the non-stationary split cannot contribute), the same shape appears one step
+count later:
+
+| steps | `sigma`/karras | `t`/karras | `t`/linear | `t`/shifted |
+| --- | --- | --- | --- | --- |
+| 4 | 0.949 A | **0.348 A** | 0.484 A | 0.347 A |
+| 8 | 0.179 A | **0.131 A** | 0.210 A | 0.144 A |
+| 16 | 0.042 A | 0.043 A | 0.069 A | 0.047 A |
+| 32 | 0.010 A | 0.014 A | 0.020 A | 0.011 A |
+
+The two systems are not on the same scale — MD moves 5.55 A per 5 ns step on
+BBA and 1.97 A in this NuG2 block, which is 86% folded — so read the four-step
+row as a fraction of the motion being predicted:
+
+| | `sigma` | `t` |
+| --- | --- | --- |
+| BBA, 28 res | 36% of the step | 17% |
+| NuG2, 56 res | 48% of the step | 18% |
+
+The flow solver lands at the same ~18% on both while the sigma solver degrades
+with size, so the advantage **grows** with the chain rather than being a
+property of the smaller system: -53% on BBA against -63% on NuG2, and on NuG2 it
+still leads at eight steps (-27%) where on BBA it had already drawn level.
+
 and the structures that come out of a four-step solve:
 
-| steps | bond RMS, `sigma` | bond RMS, `t` |
-| --- | --- | --- |
-| 4 | 0.999 A | **0.218 A** |
-| 8 | 0.188 A | 0.159 A |
-| 32 | 0.129 A | 0.129 A |
+| steps | BBA, `sigma` | BBA, `t` | NuG2, `sigma` | NuG2, `t` |
+| --- | --- | --- | --- | --- |
+| 4 | 0.999 A | **0.218 A** | 0.536 A | **0.213 A** |
+| 8 | 0.188 A | 0.159 A | 0.191 A | 0.172 A |
+| 32 | 0.129 A | 0.129 A | 0.150 A | 0.150 A |
 
 **The flow solver is a few-step solver.** At four steps it halves the
 discretization error and takes bond RMS from 1.0 A — structures that are simply
-broken — to 0.22 A. By eight steps the advantage is gone, at sixteen it is
-slightly behind, and at the default thirty-two the two agree to within the
+broken — to 0.22 A, and to 0.21 A on NuG2 from 0.54 A. By eight to sixteen steps
+the advantage is gone, and at the default thirty-two the two agree to within the
 error bar, which is what section 6.1 predicts. That matters because a rollout
 pays the step count *per frame*: the regime where this helps is the regime where
 long rollouts are affordable.
 
+What it does not do is beat the converged answer. A four-step draw still sits
+0.35-0.94 A from where the same model goes with 256 steps, which is 17-18% of
+the step being predicted. Whether that is tolerable is a question about the
+application, not about the solver.
+
 Note which part of "flow matching" is doing the work. Keeping the integration
-variable but taking flow matching's usual uniform-in-`t` grid is far worse at
-every step count, and the shift that is supposed to rescue it only narrows the
-gap — the geometric Karras placement is load-bearing, and `flow_time_grid`'s
+variable but taking flow matching's usual uniform-in-`t` grid is worse at nearly
+every step count on both systems, and the shift that is supposed to rescue it
+only narrows the gap — on NuG2 `shifted` matches Karras on displacement at four
+steps but leaves bond RMS at 0.364 A against 0.213 A, so it buys the number and
+not the structure. The geometric Karras placement is load-bearing, and
+`flow_time_grid`'s
 default keeps it precisely so the comparison above isolates the variable rather
 than confounding it with the grid.
 
