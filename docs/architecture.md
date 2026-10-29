@@ -415,9 +415,131 @@ That identity is what lets a flow-matching objective train weights pretrained as
 an EDM denoiser, and the `1/s` factor is why velocity matching is a
 `1/s^2`-weighted `y0` regression.
 
-Sampling is a probability-flow ODE over `sigma` — Heun, 32 steps by default, on
-a Karras `rho=7` grid scaled by `sigma_data`. Two deliberate departures from the
-ESMFold2 sampler it derives from:
+### 6.1 The parameterization is not the difference
+
+It is tempting to read "switch the core from diffusion to flow matching" as
+"make the network predict `v` instead of `x0`". On this path, with each
+parameterization given *its own* optimal preconditioning, that change is
+nothing at all.
+
+Derive the velocity coefficients the way Karras derives the EDM ones — unit
+variance in, unit variance asked for. Writing `v_hat = c_skip*y_t + c_out*F` and
+minimizing `Var[F*]` over `c_skip`, with `D = t^2 + sigma_d^2 (1-t)^2`:
+
+```
+c_in = 1/sqrt(D)        c_skip = (t - sigma_d^2 (1-t)) / D        c_out = sigma_d/sqrt(D)
+```
+
+Substitute `sigma = t/(1-t)` into EDM's coefficients, fold in the `y_t/(1-t)`
+rescaling, and compare:
+
+| | EDM `x0` | velocity |
+| --- | --- | --- |
+| input scale on `y_t` | `1/sqrt(D)` | `1/sqrt(D)` |
+| `y0_hat` coefficient on `y_t` | `sigma_d^2 (1-t)/D` | `sigma_d^2 (1-t)/D` |
+| `y0_hat` coefficient on `F` | `+sigma_d t/sqrt(D)` | `-sigma_d t/sqrt(D)` |
+
+Identical, to float64, except for a sign the output weights absorb. The two
+cannot represent different functions and cannot train to different optima.
+`test_velocity_preconditioning_is_edm_with_the_branch_negated` checks this
+rather than trusting it.
+
+So anything a flow-matching core buys has to come from somewhere else. There
+are three somewheres, and they are separable.
+
+### 6.2 What the velocity view does buy: no division
+
+`MDPropagator.forward(..., return_velocity=True)` reads `v` off the residual
+branch directly. The alternative, `(y_t - y0_hat)/t`, divides a quantity that is
+itself vanishing, so its relative error grows like `1/t` — and the last steps of
+a flow ODE are exactly where `t` is smallest. Measured on one window:
+
+| `t` | relative disagreement |
+| --- | --- |
+| 0.5 | 2e-7 (float32 roundoff) |
+| 1e-2 | 6e-6 |
+| 1e-4 | 5e-4 |
+| 1e-5 | 4e-3 |
+
+Because the identity above is exact, this works on checkpoints trained as EDM
+denoisers. Nothing needs retraining to sample as a flow.
+
+### 6.3 The solver, and where it actually wins
+
+`sample(space=...)` integrates either the EDM probability flow in `sigma`
+(default) or `dy/dt = v(y_t, t)` in `t`. These are one ODE under
+`sigma = t/(1-t)`, so refining the grid has to close the gap between them —
+`test_the_two_solver_spaces_converge_to_each_other` fails if a sign or a
+`(1-t)` is wrong, because then the gap survives refinement.
+
+What is left is discretization. On BBA (`runs/bba_1fme_fixed`, 24 starts x 8
+samples at a 5 ns lag, paired on the seed, scored as RMSD to a 256-step
+reference; `examples/compare_ode_solvers.py`):
+
+| steps | `sigma`/karras | `t`/karras | `t`/linear |
+| --- | --- | --- | --- |
+| 4 | 1.992 A | **0.942 A** | 1.919 A |
+| 8 | 0.392 A | 0.386 A | 1.248 A |
+| 16 | 0.116 A | 0.125 A | 0.640 A |
+| 32 | 0.040 A | 0.041 A | 0.247 A |
+
+and the structures that come out of a four-step solve:
+
+| steps | bond RMS, `sigma` | bond RMS, `t` |
+| --- | --- | --- |
+| 4 | 0.999 A | **0.218 A** |
+| 8 | 0.188 A | 0.159 A |
+| 32 | 0.129 A | 0.129 A |
+
+**The flow solver is a few-step solver.** At four steps it halves the
+discretization error and takes bond RMS from 1.0 A — structures that are simply
+broken — to 0.22 A. By eight steps the advantage is gone, at sixteen it is
+slightly behind, and at the default thirty-two the two agree to within the
+error bar, which is what section 6.1 predicts. That matters because a rollout
+pays the step count *per frame*: the regime where this helps is the regime where
+long rollouts are affordable.
+
+Note which part of "flow matching" is doing the work. Keeping the integration
+variable but taking flow matching's usual uniform-in-`t` grid is far worse at
+every step count — the geometric Karras placement is load-bearing, and
+`flow_time_grid`'s default keeps it precisely so the comparison above isolates
+the variable rather than confounding it with the grid.
+
+### 6.4 The objective
+
+Literal conditional flow matching is `weighting="velocity"` — `1/t^2` on the
+`y0` residual, which `test_velocity_weighting_is_literally_the_flow_matching_loss`
+checks equals `||v_hat - v||^2`. Scoring each noise level by its weight times
+the posterior variance a perfect denoiser is left with, the share of the
+gradient above `sigma_data` runs:
+
+| weighting | high-noise share |
+| --- | --- |
+| `edm` | 50% |
+| `min_snr` | 62% |
+| `velocity` | 73% |
+| `uniform` | 84% |
+
+So flow matching's own weighting sits on the *helpful* side of the axis in
+`scope_and_limits.md` section 3.1 — the one where starving high noise starved
+lag conditioning — between `min_snr` and `uniform`.
+`examples/train_bba_1fme_flow.yaml` is the A/B that changes only this.
+
+Its *time distribution* is the trap. `time_dist="logitnormal_t"` is the flow
+convention, logit-normal in path time with no `ln sigma_data` shift. Adopting it
+at its usual `p_mean` would move the median sigma from 3.98 to 0.99 and the
+high-noise share from 73% to 45%; at the ESMFold2 `p_mean` of -1.2 it reaches
+21%, which is the band the mdCATH runs trained in and the reason their lag
+response came out at 9% and -2%. `logitnormal_t` with `p_mean = ln sigma_data`
+is numerically identical to the band already in use, so adopting the convention
+wholesale costs something and buys nothing.
+
+---
+
+### Sampling, otherwise
+
+Heun, 32 steps by default, on a Karras `rho=7` grid scaled by `sigma_data`. Two
+deliberate departures from the ESMFold2 sampler it derives from:
 
 - **No per-step rigid alignment and no per-step random augmentation.** Upstream
   needs them because structure prediction generates an arbitrary global pose.
@@ -429,6 +551,9 @@ ESMFold2 sampler it derives from:
 `sample` takes a `guidance` hook, which is where sampling-time steric correction
 attaches. That turned out to matter: the same penalty in the training loss acts
 on the `x0` posterior mean, which is smooth, while clashes live in the sample.
+In `t` space the hook still corrects `y0`, and a `y0` correction of size `d`
+implies a velocity correction of `d/t` — the one place that path divides by `t`,
+and it is the correction being amplified, not the prediction.
 
 ---
 

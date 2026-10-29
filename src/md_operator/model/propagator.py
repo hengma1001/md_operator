@@ -66,6 +66,7 @@ from .blocks import (
     scatter_atom_to_token,
 )
 from .conditioning import OperatorConditioning
+from .flow import sigma_to_t, velocity_preconditioning
 
 __all__ = ["MDPropagator", "load_pretrained_denoiser", "rekey_legacy_spectral"]
 
@@ -296,6 +297,7 @@ class MDPropagator(nn.Module):
         flow_t: Tensor | None = None,
         self_cond: Tensor | None = None,
         cache: dict | None = None,
+        return_velocity: bool = False,
     ) -> Tensor:
         """Denoise one step target.
 
@@ -314,9 +316,18 @@ class MDPropagator(nn.Module):
             atom-feature embedding, the RoPE tables and ``z``, none of which
             depend on the noise level.
 
+        return_velocity:
+            Return the flow velocity ``v_hat(y_t, t)`` instead of ``y0_hat``.
+            Exact, not an approximation, and available on any checkpoint: see
+            :func:`~md_operator.model.flow.velocity_preconditioning` for why the
+            velocity view of this branch is the same network with one sign
+            flipped. Worth using because it reaches ``v`` without the ``1/t``
+            division that the ``(y_t - y0_hat)/t`` route needs.
+
         Returns
         -------
-        ``[B, A, 3]`` the denoised (clean) target.
+        ``[B, A, 3]`` the denoised (clean) target, or the velocity if
+        ``return_velocity``.
         """
         b = y_noisy.shape[0]
         device = y_noisy.device
@@ -372,11 +383,25 @@ class MDPropagator(nn.Module):
 
         update = self.atom_decoder(a_tok, q_skip, c_skip, attn_params, system.tok_idx)
 
+        mask = system.ref_mask.to(y_noisy.dtype).unsqueeze(-1)
+        if return_velocity:
+            # Velocity view of the same branch, with the velocity preconditioning
+            # applied to y_t = (1-t)*y_noisy. Equals (y_t - y0_hat)/t exactly, but
+            # without dividing a near-cancellation by a vanishing t.
+            t = sigma_to_t(sig) if flow_t is None else torch.as_tensor(flow_t, dtype=torch.float32, device=device)
+            t = t.reshape(-1)
+            if t.numel() == 1:
+                t = t.expand(b)
+            _, c_skip, c_out = velocity_preconditioning(t, self.sigma_data)
+            y_t = y_noisy * (1.0 - t)[:, None, None]
+            v = c_skip[:, None, None] * y_t - c_out[:, None, None] * update
+            return v * mask
+
         # EDM output preconditioning: skip-scaled input + out-scaled update.
         sd2, s2 = self.sigma_data**2, sig * sig
         out = (sd2 / (sd2 + s2))[:, None, None] * y_noisy
         out = out + ((self.sigma_data * sig) / torch.sqrt(sd2 + s2))[:, None, None] * update
-        return out * system.ref_mask.to(out.dtype).unsqueeze(-1)
+        return out * mask
 
 
 # ---------------------------------------------------------------------------

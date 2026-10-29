@@ -63,8 +63,16 @@ class LossConfig:
     #:   blow-up; at ``gamma = 5`` the high-noise share of the gradient goes from
     #:   0.7% to 20%, while enough low-noise weight remains to keep local
     #:   geometry sharp.
-    #: * ``"velocity"`` -- ``1/t^2``, literal flow matching; weights the data end
-    #:   even harder than EDM.
+    #: * ``"velocity"`` -- ``1/t^2``, literal flow matching. It weights the
+    #:   *noise* end harder than EDM, not the data end -- the opposite of what
+    #:   this line said until it was measured. Scoring each level by its weight
+    #:   times the posterior variance a perfect denoiser is left with, the share
+    #:   of the gradient sitting above ``sigma_data`` runs ``edm`` 50% <
+    #:   ``min_snr`` 62% < ``velocity`` 73% < ``uniform`` 84% in the band these
+    #:   configs train in (``p_mean=0``, ``p_std=1.5``, ``sigma_data=4``); the
+    #:   ordering is unchanged in the old ESMFold2 band. So literal flow
+    #:   matching sits on the *helpful* side of the axis described above,
+    #:   between ``min_snr`` and ``uniform``.
     #: * ``"uniform"`` -- raw Angstrom error. Maximal high-noise emphasis, at the
     #:   cost of spending capacity where the target is nearly irreducible.
     weighting: str = "edm"

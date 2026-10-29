@@ -21,8 +21,10 @@ from md_operator.data.trajectory import TrajectorySource
 from md_operator.evaluation import (
     Sampler,
     bonded_geometry,
+    bootstrap_mean,
     conformational_coverage,
     per_atom_mobility,
+    percentile_ci,
     rollout_stability,
     step_size_response,
     lag_response,
@@ -64,9 +66,17 @@ def main() -> None:
     parser.add_argument("--semigroup-starts", type=int, default=24)
     parser.add_argument("--samples", type=int, default=16)
     parser.add_argument("--ode-steps", type=int, default=32)
+    parser.add_argument("--space", default="sigma", choices=("sigma", "t"),
+                        help="integrate the ODE in sigma (EDM) or in t (flow matching)")
+    parser.add_argument("--schedule", default="karras", choices=("karras", "linear", "shifted"),
+                        help="step placement when --space t")
     parser.add_argument("--rollout-steps", type=int, default=50)
     parser.add_argument("--rollout-lag", type=int, default=25, help="frames; 25 = 5 ns")
     parser.add_argument("--coverage-steps", type=int, default=200)
+    parser.add_argument("--coverage-burn-in", type=int, default=50,
+                        help="leading rollout steps discarded before the comparison")
+    parser.add_argument("--mobility-starts", type=int, default=48)
+    parser.add_argument("--clash-starts", type=int, default=48)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--out", default=None)
     parser.add_argument("--baseline", default=None, help="a previous --out JSON to compare against")
@@ -102,7 +112,8 @@ def main() -> None:
     model = Trainer.load_model(args.checkpoint, device=args.device)
     guidance = dict(strength=args.guidance_strength, steps=args.guidance_steps) if args.guidance_strength > 0 else None
     sampler = Sampler(
-        model, device=args.device, n_samples=args.samples, ode_steps=args.ode_steps, guidance_spec=guidance
+        model, device=args.device, n_samples=args.samples, ode_steps=args.ode_steps,
+        space=args.space, schedule=args.schedule, guidance_spec=guidance,
     )
     if guidance:
         print(f"steric guidance : strength {args.guidance_strength}, {args.guidance_steps} steps")
@@ -154,20 +165,31 @@ def main() -> None:
         f"   isotropic control {chem['isotropic_bond_rms_A']:.3f} A"
     )
 
-    clash = steric_clashes(sampler, system, source, lag=args.rollout_lag, n_starts=5)
-    print("\n=== 2b. steric clashes: closest non-bonded heavy-atom pair ===")
-    print(
-        f"  MD    {clash['md_worst_contact_A']:.2f} A   clashing frames " f"{100 * clash['md_clashing_fraction']:.0f}%"
-    )
-    print(
-        f"  model {clash['model_worst_contact_A']:.2f} A   clashing frames "
-        f"{100 * clash['model_clashing_fraction']:.0f}%"
-    )
+    clash = steric_clashes(sampler, system, source, lag=args.rollout_lag, n_starts=args.clash_starts)
+    md_w = np.asarray(clash["md_worst_A"])
+    model_w = np.asarray(clash["model_worst_A"])
+    md_cf = percentile_ci(bootstrap_mean((md_w < clash["contact_A"]).astype(float), seed=20))
+    model_cf = percentile_ci(bootstrap_mean((model_w < clash["contact_A"]).astype(float), seed=21))
+    clash["md_clashing_ci"], clash["model_clashing_ci"] = md_cf, model_cf
+    print(f"\n=== 2b. steric clashes: closest non-bonded heavy-atom pair "
+          f"({len(md_w)} MD frames, {len(model_w)} model frames) ===")
+    print(f"  MD    {clash['md_worst_contact_A']:.2f} A   clashing frames "
+          f"{100 * clash['md_clashing_fraction']:.0f}% [{100 * md_cf[0]:.0f}, {100 * md_cf[1]:.0f}]")
+    print(f"  model {clash['model_worst_contact_A']:.2f} A   clashing frames "
+          f"{100 * clash['model_clashing_fraction']:.0f}% [{100 * model_cf[0]:.0f}, {100 * model_cf[1]:.0f}]")
 
-    mob = per_atom_mobility(sampler, system, source, lag=args.rollout_lag)
-    print("\n=== 3. per-atom mobility ===")
+    mob = per_atom_mobility(sampler, system, source, lag=args.rollout_lag, n_starts=args.mobility_starts)
+    # the correlation is across atoms, so that is what the interval resamples
+    md_p, model_p = np.asarray(mob["md_profile_A"]), np.asarray(mob["model_profile_A"])
+    rng = np.random.default_rng(22)
+    idx = rng.integers(0, len(md_p), (2000, len(md_p)))
+    pear = np.array([np.corrcoef(md_p[i], model_p[i])[0, 1] for i in idx])
+    mob["mobility_pearson_ci"] = percentile_ci(pear)
+    print(f"\n=== 3. per-atom mobility ({len(md_p)} atoms over {mob['n_starts_used']} starts,"
+          f" CI over atoms) ===")
     print(
-        f"  pearson {mob['mobility_pearson']:.3f}   spearman {mob['mobility_spearman']:.3f}"
+        f"  pearson {mob['mobility_pearson']:.3f} [{mob['mobility_pearson_ci'][0]:.3f},"
+        f" {mob['mobility_pearson_ci'][1]:.3f}]   spearman {mob['mobility_spearman']:.3f}"
         f"   (spread MD {mob['md_mobility_spread']:.2f} vs model {mob['model_mobility_spread']:.2f})"
     )
 
@@ -189,6 +211,7 @@ def main() -> None:
         folded_threshold_A=args.folded_threshold,
         lag=args.rollout_lag,
         n_steps=args.coverage_steps,
+        burn_in=args.coverage_burn_in,
     )
     print(
         f"\n=== 5. conformational coverage: CA-RMSD to native (< {args.folded_threshold} A = folded),"
@@ -204,7 +227,23 @@ def main() -> None:
         f"   max {cov['model_rmsd_max_A']:.2f}"
         f"   folded {100 * cov['model_folded_fraction']:.0f}%"
     )
-    print(f"  fraction of rollout frames inside MD's p1-p99 band: {100 * cov['overlap_fraction']:.0f}%")
+    trace = cov["rmsd_trace"]
+    marks = [i for i in (0, 10, 25, 50, 100, 150, args.coverage_steps - 1) if i < len(trace)]
+    print("  rollout trace (A): " + "  ".join(f"{i}:{trace[i]:.1f}" for i in marks)
+          + f"   (burn-in {args.coverage_burn_in})")
+    md_r, model_r = np.asarray(cov["md_rmsd_A"]), np.asarray(cov["model_rmsd_A"])
+    lo99, hi99 = cov["md_rmsd_p1_A"], cov["md_rmsd_p99_A"]
+    cov["overlap_ci"] = percentile_ci(
+        bootstrap_mean(((model_r >= lo99) & (model_r <= hi99)).astype(float), seed=23)
+    )
+    cov["md_folded_ci"] = percentile_ci(bootstrap_mean((md_r < args.folded_threshold).astype(float), seed=24))
+    cov["model_folded_ci"] = percentile_ci(bootstrap_mean((model_r < args.folded_threshold).astype(float), seed=25))
+    print(f"  fraction of rollout frames inside MD's p1-p99 band: {100 * cov['overlap_fraction']:.0f}%"
+          f" [{100 * cov['overlap_ci'][0]:.0f}, {100 * cov['overlap_ci'][1]:.0f}]")
+    print(f"  folded fraction  MD {100 * cov['md_folded_fraction']:.0f}%"
+          f" [{100 * cov['md_folded_ci'][0]:.0f}, {100 * cov['md_folded_ci'][1]:.0f}]"
+          f"   model {100 * cov['model_folded_fraction']:.0f}%"
+          f" [{100 * cov['model_folded_ci'][0]:.0f}, {100 * cov['model_folded_ci'][1]:.0f}]")
 
     if args.baseline:
         with open(args.baseline, encoding="utf-8") as fh:
@@ -258,18 +297,32 @@ def main() -> None:
         )
 
     if args.out:
+        # Several metrics now return their raw per-sample arrays so that a caller
+        # can pool or bootstrap them. json does not know what an ndarray is, so
+        # coerce on the way out rather than at each call site.
+        def jsonable(o):
+            if isinstance(o, dict):
+                return {k: jsonable(v) for k, v in o.items()}
+            if isinstance(o, (list, tuple)):
+                return [jsonable(v) for v in o]
+            if hasattr(o, "tolist"):
+                return o.tolist()
+            return o
+
         with open(args.out, "w", encoding="utf-8") as fh:
-            dumped = [{k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in row.items()} for row in steps]
             json.dump(
-                {
-                    "steps": dumped,
-                    "lag_response": resp,
-                    "semigroup": {k: v for k, v in sg.items() if k != "edges"},
-                    "chemistry": chem,
-                    "mobility": mob,
-                    "rollout": roll,
-                    "coverage": cov,
-                },
+                jsonable(
+                    {
+                        "steps": steps,
+                        "lag_response": resp,
+                        "semigroup": {k: v for k, v in sg.items() if k != "edges"},
+                        "chemistry": chem,
+                        "clashes": clash,
+                        "mobility": mob,
+                        "rollout": roll,
+                        "coverage": cov,
+                    }
+                ),
                 fh,
                 indent=2,
             )

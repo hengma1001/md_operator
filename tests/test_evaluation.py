@@ -388,3 +388,148 @@ def test_semigroup_consistency_returns_the_raw_values_for_pooling(monkeypatch, m
     assert len(out["direct_values_A"]) == out["n_starts"] * out["n_samples"]
     assert np.isclose(np.mean(out["direct_values_A"]), out["direct_mean_A"])
     assert np.isclose(np.mean(out["composed_values_A"]), out["composed_mean_A"])
+
+
+def test_per_atom_mobility_returns_profiles_that_reproduce_its_own_summary(monkeypatch, model, system, source):
+    """Pooling over blocks needs the profiles *and* the weight behind them.
+
+    An RMS profile is not linear in the starts it averages, so a caller
+    combining disjoint slices has to weight by the count. Both travel in the
+    result, and both must describe the numbers reported alongside them.
+    """
+    from md_operator import evaluation as ev
+
+    def fake_draw(self, system, history, lag_ps, temperature_k, seed):
+        return history[:, -1].expand(self.n_samples, *history.shape[2:]) + 0.3 * torch.randn(
+            self.n_samples, *history.shape[2:], generator=torch.Generator().manual_seed(seed)
+        )
+
+    monkeypatch.setattr(ev.Sampler, "draw", fake_draw)
+    sampler = ev.Sampler(model=model, device="cpu", n_samples=4, ode_steps=2)
+    out = ev.per_atom_mobility(sampler, system, source, lag=2, n_starts=5)
+
+    md_p = np.asarray(out["md_profile_A"])
+    model_p = np.asarray(out["model_profile_A"])
+    n_real = int(system.ref_mask[0].sum())
+    assert md_p.shape == model_p.shape == (n_real,)
+    assert out["n_starts_used"] == 5
+    assert np.isclose(np.corrcoef(md_p, model_p)[0, 1], out["mobility_pearson"])
+    assert np.isclose(md_p.std() / md_p.mean(), out["md_mobility_spread"])
+    assert np.isclose(model_p.std() / model_p.mean(), out["model_mobility_spread"])
+
+
+def test_steric_clashes_returns_the_per_frame_contacts_behind_its_fractions(monkeypatch, model, system, source):
+    """Eight small clashing fractions do not average into the pooled one.
+
+    The fraction is over frames, and the blocks hold different numbers of them,
+    so the frames themselves have to come back.
+    """
+    from md_operator import evaluation as ev
+
+    def fake_draw(self, system, history, lag_ps, temperature_k, seed):
+        return history[:, -1].expand(self.n_samples, *history.shape[2:]).clone()
+
+    monkeypatch.setattr(ev.Sampler, "draw", fake_draw)
+    sampler = ev.Sampler(model=model, device="cpu", n_samples=3, ode_steps=2)
+    out = ev.steric_clashes(sampler, system, source, lag=2, n_starts=4)
+
+    md_w = np.asarray(out["md_worst_A"])
+    model_w = np.asarray(out["model_worst_A"])
+    assert md_w.ndim == model_w.ndim == 1 and len(model_w) == 4 * 3
+    assert np.isclose(np.median(md_w), out["md_worst_contact_A"])
+    assert np.isclose(np.median(model_w), out["model_worst_contact_A"])
+    assert np.isclose((md_w < out["contact_A"]).mean(), out["md_clashing_fraction"])
+    assert np.isclose((model_w < out["contact_A"]).mean(), out["model_clashing_fraction"])
+
+
+def test_conformational_coverage_returns_both_rmsd_populations(monkeypatch, model, system, source):
+    """The p1-p99 band is a property of the reference ensemble, not of a slice.
+
+    On NuG2 two held-out blocks never fold at all, so a band taken from one of
+    them describes that block rather than the landscape. Pooling needs MD's own
+    RMSDs back, not the percentiles already taken from them.
+    """
+    from md_operator import evaluation as ev
+
+    n_replicas, n_steps = 3, 6
+
+    def fake_rollout(flow, sysc, hist, **kw):
+        g = torch.Generator().manual_seed(0)
+        frames = hist[:, -1:].repeat(1, n_steps, 1, 1) + 0.2 * torch.randn(
+            n_replicas, n_steps, hist.shape[2], 3, generator=g
+        )
+
+        class _R:
+            pass
+
+        r = _R()
+        r.frames = frames
+        return r
+
+    monkeypatch.setattr(ev, "rollout", fake_rollout)
+    sampler = ev.Sampler(model=model, device="cpu", n_samples=2, ode_steps=2)
+    subset = torch.arange(0, system.num_atoms, 4)
+    native = torch.from_numpy(np.array(source.coords[0], dtype=np.float32))[subset].unsqueeze(0)
+    out = ev.conformational_coverage(
+        sampler, system, source, native=native, subset=subset, lag=2,
+        n_steps=n_steps, n_replicas=n_replicas, n_md_frames=120, burn_in=2,
+    )
+
+    md_r = np.asarray(out["md_rmsd_A"])
+    model_r = np.asarray(out["model_rmsd_A"])
+    assert len(md_r) == 120
+    assert len(model_r) == n_replicas * (n_steps - 2), "burn-in must be reflected in what comes back"
+    lo, hi = np.percentile(md_r, [1, 99])
+    assert np.isclose(lo, out["md_rmsd_p1_A"]) and np.isclose(hi, out["md_rmsd_p99_A"])
+    assert np.isclose(((model_r >= lo) & (model_r <= hi)).mean(), out["overlap_fraction"])
+    assert np.isclose((md_r < out["folded_threshold_A"]).mean(), out["md_folded_fraction"])
+    assert np.isclose((model_r < out["folded_threshold_A"]).mean(), out["model_folded_fraction"])
+
+
+@pytest.mark.unit
+def test_bootstrap_helpers_are_reproducible_and_cover_the_truth():
+    """Two scripts share these now, so a silent change of seed semantics would
+    move published intervals without moving any number they describe."""
+    from md_operator.evaluation import bootstrap_mean, percentile_ci
+
+    rng = np.random.default_rng(3)
+    values = rng.normal(5.0, 2.0, 400)
+    a = bootstrap_mean(values, n_boot=4000, seed=11)
+    b = bootstrap_mean(values, n_boot=4000, seed=11)
+    assert np.array_equal(a, b), "the same seed must give the same interval"
+    assert not np.array_equal(a, bootstrap_mean(values, n_boot=4000, seed=12))
+
+    lo, hi = percentile_ci(a)
+    assert lo < values.mean() < hi
+    # the standard error of a 400-sample mean at sd 2 is 0.1, so a 95% interval
+    # is about +-0.2 wide on each side
+    assert 0.3 < hi - lo < 0.5
+    tight = percentile_ci(a, level=50.0)
+    assert hi - lo > tight[1] - tight[0]
+
+
+@pytest.mark.unit
+def test_sampler_forwards_the_solver_choice(monkeypatch, model, system):
+    """A CLI flag that reaches nothing is worse than no flag.
+
+    ``--space t`` has to arrive at ``FlowOperator.sample``; if it is dropped on
+    the way the evaluation silently scores the sigma-space solver and reports it
+    as the flow one.
+    """
+    from md_operator import evaluation as ev
+
+    seen = {}
+
+    def spy(self, system, state, **kw):
+        seen.update(kw)
+        return state.new_zeros(state.shape[0], system.ref_pos.shape[1], 3)
+
+    monkeypatch.setattr(ev.FlowOperator, "sample", spy)
+    smp = ev.Sampler(model=model, device="cpu", n_samples=2, ode_steps=3,
+                     space="t", schedule="shifted")
+    history = torch.randn(1, model.config.history_len, system.num_atoms, 3)
+    smp.draw(system, history, lag_ps=10.0, temperature_k=300.0, seed=0)
+
+    assert seen.get("space") == "t", f"space was not forwarded: {sorted(seen)}"
+    assert seen.get("schedule") == "shifted"
+    assert seen.get("steps") == 3

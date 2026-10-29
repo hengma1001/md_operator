@@ -50,6 +50,8 @@ from .system import SystemConditioning
 __all__ = [
     "Sampler",
     "bonded_geometry",
+    "bootstrap_mean",
+    "percentile_ci",
     "conformational_coverage",
     "drift_field",
     "steric_clashes",
@@ -60,6 +62,32 @@ __all__ = [
     "semigroup_consistency",
     "step_size_response",
 ]
+
+
+# ---------------------------------------------------------------------------
+# error bars
+# ---------------------------------------------------------------------------
+
+
+def bootstrap_mean(values, *, n_boot: int = 20000, seed: int = 0) -> np.ndarray:
+    """Resample ``values`` with replacement and return the bootstrap means.
+
+    Every number this module reports is an average over a finite number of
+    start points, and the spread between those starts is large -- a folded
+    region and an unfolded one step very differently. Reporting the average
+    without the interval has twice produced a "finding" on this project that a
+    larger sample erased.
+    """
+    values = np.asarray(values, dtype=float)
+    rng = np.random.default_rng(seed)
+    return values[rng.integers(0, len(values), (n_boot, len(values)))].mean(axis=1)
+
+
+def percentile_ci(samples, *, level: float = 95.0) -> tuple[float, float]:
+    """The central ``level``% interval of a bootstrap distribution."""
+    tail = (100.0 - level) / 2.0
+    lo, hi = np.percentile(np.asarray(samples, dtype=float), [tail, 100.0 - tail])
+    return float(lo), float(hi)
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +164,12 @@ class Sampler:
     n_samples: int = 16
     ode_steps: int = 24
     sampler: str = "heun"
+    #: Which variable the ODE integrates in: ``"sigma"`` (EDM probability flow,
+    #: the default and what every recorded number used) or ``"t"`` (the
+    #: flow-matching ODE). See :meth:`md_operator.model.flow.FlowOperator.sample`.
+    space: str = "sigma"
+    #: Step placement for ``space="t"``.
+    schedule: str = "karras"
     #: Optional sampling-time energy guidance; see :mod:`md_operator.guidance`.
     guidance_spec: dict | None = None
 
@@ -157,6 +191,8 @@ class Sampler:
             temperature_k=temperature_k if self.cfg.temperature_conditioning else None,
             steps=self.ode_steps,
             sampler=self.sampler,
+            space=self.space,
+            schedule=self.schedule,
             guidance_spec=self.guidance_spec,
             generator=torch.Generator(device=self.device).manual_seed(seed),
         )
@@ -345,6 +381,13 @@ def per_atom_mobility(sampler: Sampler, system, source, *, lag: int, n_starts: i
         "mobility_spearman": spearman,
         "md_mobility_spread": float(md_profile.std() / max(md_profile.mean(), 1e-8)),
         "model_mobility_spread": float(model_profile.std() / max(model_profile.mean(), 1e-8)),
+        # the per-atom profiles, and the number of starts they average over, so
+        # that a caller scoring several disjoint slices can pool them -- an RMS
+        # profile is not linear in the starts, so the weight has to travel with
+        # it: sqrt(sum(n_b * profile_b**2) / sum(n_b)).
+        "md_profile_A": md_profile.tolist(),
+        "model_profile_A": model_profile.tolist(),
+        "n_starts_used": count,
     }
 
 
@@ -411,6 +454,10 @@ def steric_clashes(
         "model_worst_contact_A": float(np.median(model_w)),
         "md_clashing_fraction": float((md_w < contact_A).mean()),
         "model_clashing_fraction": float((model_w < contact_A).mean()),
+        # per-frame closest approaches, so disjoint slices can be pooled into
+        # one clashing fraction rather than averaged as eight small ones
+        "md_worst_A": md_w.tolist(),
+        "model_worst_A": model_w.tolist(),
     }
 
 
@@ -618,6 +665,12 @@ def conformational_coverage(
         "rmsd_trace": trace,
         "md_folded_fraction": float((md_rmsd < folded_threshold_A).mean()),
         "model_folded_fraction": float((model_rmsd < folded_threshold_A).mean()),
+        # both RMSD populations, so a caller covering several slices can take
+        # the p1-p99 band from all of MD at once. The band is a percentile of
+        # the reference ensemble, and a slice that never folds has a band that
+        # describes that slice rather than the landscape.
+        "md_rmsd_A": md_rmsd.tolist(),
+        "model_rmsd_A": model_rmsd.tolist(),
     }
 
 

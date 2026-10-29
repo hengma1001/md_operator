@@ -49,19 +49,35 @@ full table):
 
 | | model | MD |
 | --- | --- | --- |
-| bond RMS | 0.133 A | 0.046 A |
-| rollout bond RMS over 50 steps | 0.129 -> 0.135 A | 0.046 A |
-| rollout RMSD over 250 ns | 8.15 A | 7.44 A |
-| coverage inside MD's p1-p99 band | 94% | 100% |
-| per-atom mobility, pearson | 0.805 | 1.0 |
-| lag response 0.2 -> 125 ns | x2.51 [2.35, 2.68] | x2.93 [2.66, 3.22] |
+| bond RMS | 0.131 A | 0.046 A |
+| rollout bond RMS over 50 steps | 0.123 -> 0.128 A | 0.046 A |
+| rollout RMSD over 250 ns | 7.54 A | 7.44 A |
+| coverage inside MD's p1-p99 band | 94% [92, 95] | 100% |
+| closest non-bonded pair | 1.29 A | 2.58 A |
+| per-atom mobility, pearson (48 starts) | 0.963 [0.955, 0.969] | 1.0 |
+| lag response 0.2 -> 125 ns | x2.49 [2.28, 2.71] | x2.91 [2.56, 3.30] |
+
+> The mobility row is a floor, not a value. The correlation is between two RMS
+> profiles that are each estimated from the same finite number of start points,
+> so noise in the *MD reference* attenuates it, and it climbs with sampling
+> without having converged: 0.815 at 6 starts, 0.899 at 12, 0.966 at 24, 0.963
+> at 48, 0.986 at 96, 0.992 at 192. Earlier versions of this table reported
+> **0.805**, which was the 6-start value and a measurement of the sample size.
+> Read the row as "the model's mobility profile matches MD's to within what the
+> reference itself resolves", and quote the start count with the number.
 
 A rollout that stays stable across 50 autoregressive steps and lands where MD
 lands, and a real if incomplete dependence on lag. But the bond-RMS row above is
 misleading on its own: scored by an amber14/OBC2 energy the model's frames sit
 at +97,800 kJ/mol against MD's -5,600, and **93% of that gap is steric
-clashes** -- the closest non-bonded pair is 1.40 A, against 2.63 A in MD. Bonded
+clashes** -- the closest non-bonded pair is 1.29 A, against 2.58 A in MD. Bonded
 neighbours are fine; non-bonded atoms are inside each other.
+
+A caveat on how that gap used to be stated. "100% of model frames clash against
+40% of MD frames" overstated it: the 40% came from five MD frames, and at 48 it
+is 69% [56, 81]. Both populations are near the ceiling of a 2.6 A convention, so
+the fraction is the wrong statistic here and the separation between the closest
+approaches -- 1.29 A against 2.58 A -- is the one that carries the finding.
 
 The remaining shortfalls are a partial lag response (79% of what the data
 shows, 95% CI 65-94%) and, more importantly, section 3.1 below.
@@ -277,8 +293,10 @@ Ranked by how close it already is:
 
 1. **Stable time-coarsened rollouts on a single system** -- demonstrated: 50
    steps of 5 ns with intact chemistry, landing where MD lands.
-2. **Local fluctuation structure**, i.e. which atoms are mobile. Working, with a
-   per-atom mobility correlation of 0.805.
+2. **Local fluctuation structure**, i.e. which atoms are mobile. Working, and
+   better than this document claimed for a long time: the per-atom mobility
+   correlation is 0.963 [0.955, 0.969] at 48 start points and still rising with
+   sampling, against the 0.805 that six start points reported.
 3. **Lag-dependent step size** -- partly: 79% of the required response
    (95% CI 65-94%).
 4. **Correct equilibrium ensembles** -- undetermined. No discrepancy is

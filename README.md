@@ -262,12 +262,17 @@ Scored on the held-out 22.3 us, at lags from 0.2 to 125 ns:
 
 | metric | model | MD | note |
 | --- | --- | --- | --- |
-| lag response, 0.2 -> 125 ns | x2.51 [2.35, 2.68] | x2.93 [2.66, 3.22] | 79% of the required response, 95% CI 65-94% |
-| bond RMS | 0.133 A | 0.046 A | isotropic control: 8.21 A |
-| per-atom mobility, pearson | 0.805 | 1.0 | spread 0.31 against MD's 0.37 |
-| rollout bond RMS, 50 x 5 ns | 0.129 -> 0.135 A | 0.046 A | flat across the rollout |
-| rollout RMSD, 50 x 5 ns | 4.45 -> 8.15 A | 7.44 A | |
-| coverage inside MD's p1-p99 band | 94% | 100% | CA-RMSD to native |
+| lag response, 0.2 -> 125 ns | x2.49 [2.28, 2.71] | x2.91 [2.56, 3.30] | 78% of the required response, 95% CI 61-100% |
+| bond RMS | 0.131 A | 0.046 A | isotropic control: 6.60 A |
+| closest non-bonded pair | 1.29 A | 2.58 A | 48 starts; the fraction below 2.6 A saturates for both |
+| per-atom mobility, pearson | 0.963 [0.955, 0.969] | 1.0 | 48 starts, CI over atoms; still rising with sampling |
+| rollout bond RMS, 50 x 5 ns | 0.123 -> 0.128 A | 0.046 A | flat across the rollout |
+| rollout RMSD, 50 x 5 ns | 3.44 -> 7.54 A | 7.44 A | |
+| coverage inside MD's p1-p99 band | 94% [92, 95] | 100% | CA-RMSD to native, 50-step burn-in |
+
+The mobility figure is sample-size limited rather than converged -- it reads
+0.815 at 6 start points and 0.992 at 192 -- because both profiles it correlates
+are RMS estimates over those starts. Always quote it with its start count.
 
 The rollout is **stable** in the sense that matters for an autoregressive
 emulator: bond geometry does not degrade across 50 steps, and the trajectory
