@@ -266,6 +266,60 @@ one system, and that nothing so far -- including a training penalty that was
 debugged twice and finally made to work (see
 [`training_scheme.md`](training_scheme.md)) -- has moved.
 
+**Structure and mobility at 56 residues.** The metrics that were only ever run
+on BBA, pooled over all eight held-out blocks (`examples/eval_nug2.py`):
+
+| | BBA, 28 res | NuG2, 56 res |
+| --- | --- | --- |
+| per-atom mobility, pearson | 0.986 [0.981, 0.990] | 0.969 [0.961, 0.976] |
+| closest non-bonded pair, model | 1.29 A | 1.45 A |
+| closest non-bonded pair, MD | 2.58 A | 2.53 A |
+| coverage inside MD's p1-p99 band | 94% [92, 95] | 99.1% |
+
+Both mobility figures are at 96 start points, which is the only way to compare
+them (see the note in section 2). **Mobility does not degrade with chain
+length** -- 0.969 against 0.986, on twice the chain. Neither does the steric
+defect get worse: 1.45 A against 1.29 A, both against an MD floor near 2.5 A.
+Whatever falls off with size, it is not these.
+
+NuG2 also settles what the clashing *fraction* is worth. At the 2.6 A
+convention MD itself clashes in 95.8% [91.7, 99.0] of frames here, against
+69% on BBA -- a bigger protein has more non-bonded pairs and so more chances to
+have a close one. The statistic saturates, and only the distances carry
+information.
+
+**Coverage pools well and hides the interesting part.** 99.1% of rollout frames
+land inside MD's 1st-99th percentile band, which sounds like a solved problem.
+Per block, where each 1 us rollout starts in its own block and -- against a
+~40 us folding time -- is only being asked to stay put:
+
+| block | MD folded | model folded | MD mean | model mean |
+| --- | --- | --- | --- | --- |
+| 1 | 90% | 61% | 1.79 A | 3.30 A |
+| 2 | 56% | 76% | 4.03 A | 2.07 A |
+| 3 | 84% | 73% | 1.91 A | 2.09 A |
+| 4 | 62% | 82% | 4.04 A | 1.92 A |
+| 5 | 87% | 83% | 1.88 A | 1.89 A |
+| 6 | 0% | 0% | 9.22 A | 9.41 A |
+| 7 | 0% | 9% | 11.43 A | 8.85 A |
+| 8 | 2% | 48% | 3.30 A | 2.56 A |
+
+The rollouts track their block (r = 0.92 on the mean RMSD) and the two fully
+unfolded blocks stay unfolded, which is the harder half of the test. But the
+fitted slope is 0.81 on mean RMSD and 0.67 on folded fraction, both below 1,
+and the model's spread across blocks is 0.88 and 0.81 of MD's -- the signature
+of an emulator relaxing toward one ensemble regardless of where it was started.
+Block 8 is the clearest case: MD is 2% folded there and the rollout is 48%.
+
+**That compression is not established.** Eight blocks give a slope interval of
+[-0.28, 1.09], which does not exclude 1, so the point estimates are a
+suggestion and not a result. The pooled folded fractions -- model 54.0% against
+MD 47.7% -- look decisive only because that interval is bootstrapped over
+rollout *frames*, and 12,800 frames come from 64 independent rollouts of a
+correlated process. Taking it at face value would be the same error as the
+8-start lag response. Resolving it needs more blocks or more replicas, not a
+tighter bootstrap on the ones already here.
+
 > **Reproducibility note.** Every config here warm-starts from
 > `mol_ensemble_gen/runs/finetune_v5_flow/checkpoint.pt`, which is no longer on
 > disk -- the sibling package's `runs/` was reorganized in late October 2026 and
