@@ -107,6 +107,8 @@ def _build_mdcath_sources(spec: dict):
 
 def cmd_train(args: argparse.Namespace) -> int:
     """Build the dataset and model from a YAML spec and run the trainer."""
+    import torch
+
     from .config import MDOperatorConfig
     from .data.trajectory import WindowDataset
     from .model import MDPropagator, load_pretrained_denoiser
@@ -118,6 +120,8 @@ def cmd_train(args: argparse.Namespace) -> int:
     train_cfg = TrainConfig(**{**spec.get("train", {}), "loss": loss_cfg})
     if args.out_dir:
         train_cfg.out_dir = args.out_dir
+    if args.seed is not None:
+        train_cfg.seed = args.seed
 
     window = spec.get("window", {})
     if "mdcath" in spec:
@@ -130,10 +134,18 @@ def cmd_train(args: argparse.Namespace) -> int:
         WindowDataset(val_sources, history_len=model_cfg.history_len, seed=1234, **window) if val_sources else None
     )
 
+    # Seed before building the model, not only in Trainer.train(): otherwise the
+    # initial weights come off an unseeded generator and differ on every launch,
+    # so a from-scratch run cannot be reproduced and two arms given the same
+    # seed do not start from the same weights -- which is what pairs them.
+    torch.manual_seed(train_cfg.seed)
     model = MDPropagator(model_cfg)
-    pretrained = args.pretrained or spec.get("pretrained")
+    pretrained = None if args.from_scratch else (args.pretrained or spec.get("pretrained"))
     if pretrained:
         load_pretrained_denoiser(model, pretrained)
+    else:
+        print("[md-operator] no warm start: training from random initialization")
+    train_cfg.init_from = pretrained
 
     print(f"[md-operator] {model.num_parameters() / 1e6:.1f}M parameters, {len(dataset)} windows/epoch")
     summary = Trainer(model, dataset, train_cfg, val_dataset=val_dataset).train()
@@ -201,6 +213,10 @@ def main(argv: list[str] | None = None) -> int:
     p_train.add_argument("config")
     p_train.add_argument("--out-dir", default=None)
     p_train.add_argument("--pretrained", default=None, help="ESMFold2 denoiser checkpoint to warm start from")
+    p_train.add_argument(
+        "--from-scratch", action="store_true", help="ignore any pretrained checkpoint and start from random weights"
+    )
+    p_train.add_argument("--seed", type=int, default=None, help="overrides train.seed")
     p_train.set_defaults(func=cmd_train)
 
     p_roll = sub.add_parser("rollout", help="generate a trajectory from a checkpoint")

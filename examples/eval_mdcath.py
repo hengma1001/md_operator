@@ -211,8 +211,12 @@ def main() -> None:
 
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
-            dumped = [{k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in r.items()} for r in steps]
-            json.dump({"steps": dumped, "chemistry": chem, "mobility": mob, "rollout": roll}, fh, indent=2)
+            # several metrics return raw per-sample ndarrays, which json cannot write
+            def rows(rs):
+                return [{k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in r.items()} for r in rs]
+
+            dumped = {"steps": rows(steps), "chemistry": rows(chem), "mobility": rows(mob), "rollout": roll}
+            json.dump(dumped, fh, indent=2)
         print(f"\nwrote {args.out}")
 
 

@@ -58,6 +58,23 @@ class TrainConfig:
     seed: int = 0
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
     loss: LossConfig = field(default_factory=LossConfig)
+    #: Noise levels, as multiples of ``sigma_data``, at which validation also
+    #: reports the unweighted ``y0`` error -- ``val_rmse_A@<k>sd`` in the
+    #: history. ``e^-3 .. e^3`` spans +-2 standard deviations of the training
+    #: band. Two reasons it exists: ``val_loss_flow`` is scaled by the run's own
+    #: weighting and so cannot compare runs that differ in it, and a weighting
+    #: change *moves* error between noise levels, which a single average hides.
+    #: Empty disables it.
+    val_sigma_grid: tuple[float, ...] = tuple(math.exp(k) for k in range(-3, 4))
+    #: Seed of the fixed-grid validation noise. Deliberately not derived from
+    #: ``seed``: runs that differ in training seed must still be scored on the
+    #: same draws, or seed-to-seed spread picks up validation noise. (The
+    #: band-sampled pass keeps ``seed + 1`` so earlier histories stay comparable.)
+    val_seed: int = 1234
+    #: Where the weights started -- a checkpoint path, or ``None`` for random
+    #: initialization. Recorded so a checkpoint says how it was made; once the
+    #: warm-start file was gone, nothing in the runs trained from it did.
+    init_from: str | None = None
 
 
 class EMA:
@@ -288,8 +305,23 @@ class Trainer:
             for k, v in metrics.items():
                 totals[k] = totals.get(k, 0.0) + v
             n += 1
+        out = {k: round(v / max(n, 1), 5) for k, v in totals.items()}
+
+        sd = self.model.config.sigma_data
+        for ratio in self.cfg.val_sigma_grid:
+            gen = torch.Generator(device=self.cfg.device).manual_seed(self.cfg.val_seed)
+            sq, n = 0.0, 0
+            for i, batch in enumerate(loader):
+                if i >= self.cfg.val_batches:
+                    break
+                batch = self._to_device(batch)
+                with self._autocast():
+                    _, metrics = self.loss_fn(self.model, batch, generator=gen, sigma=ratio * sd)
+                sq += metrics["target_rmse_A"] ** 2
+                n += 1
+            out[f"rmse_A@{ratio:.3g}sd"] = round(math.sqrt(sq / max(n, 1)), 5)
         self.model.train()
-        return {k: round(v / max(n, 1), 5) for k, v in totals.items()}
+        return out
 
     # ---------------------------------------------------------- checkpoints --
     def save(self, path: str | Path) -> None:

@@ -139,3 +139,46 @@ def test_train_reports_an_atom_count_mismatch(workspace, tmp_path):
 def test_unknown_command_exits_nonzero():
     with pytest.raises(SystemExit):
         main(["simulate"])
+
+
+@pytest.mark.unit
+def test_from_scratch_and_seed_flags_are_recorded_in_the_checkpoint(workspace, tmp_path):
+    """A checkpoint must say how it was initialized; the warm-started runs did not."""
+    import torch
+    import yaml
+
+    spec = yaml.safe_load(workspace["config"].read_text())
+    spec["pretrained"] = str(tmp_path / "does_not_exist.pt")  # would fail if it were loaded
+    config = tmp_path / "warm.yaml"
+    config.write_text(yaml.safe_dump(spec))
+
+    out = tmp_path / "scratch"
+    assert main(["train", str(config), "--from-scratch", "--seed", "3", "--out-dir", str(out)]) == 0
+    train_config = torch.load(out / "final.pt", map_location="cpu", weights_only=False)["train_config"]
+    assert train_config["init_from"] is None
+    assert train_config["seed"] == 3
+
+
+@pytest.mark.unit
+def test_the_seed_fixes_the_initial_weights(workspace, tmp_path):
+    """Same seed, same start: that is what pairs two arms of an A/B.
+
+    Without seeding before construction the weights came off an unseeded
+    generator and differed on every launch.
+    """
+    import torch
+    import yaml
+
+    spec = yaml.safe_load(workspace["config"].read_text())
+    spec["train"]["steps"] = 0
+    config = tmp_path / "zero.yaml"
+    config.write_text(yaml.safe_dump(spec))
+
+    def weights(seed, name):
+        out = tmp_path / name
+        assert main(["train", str(config), "--seed", str(seed), "--out-dir", str(out)]) == 0
+        return torch.load(out / "final.pt", map_location="cpu", weights_only=False)["model"]
+
+    a, b, c = weights(1, "a"), weights(1, "b"), weights(2, "c")
+    assert all(torch.equal(a[k], b[k]) for k in a)
+    assert not all(torch.equal(a[k], c[k]) for k in a)

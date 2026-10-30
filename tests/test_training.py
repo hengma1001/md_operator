@@ -416,3 +416,44 @@ def test_differentiating_both_branches_changes_the_gradient(source):
         torch.dot(g_fixed, g_both) / (g_fixed.norm() * g_both.norm()).clamp(min=1e-12)
     )
     assert cosine < 0.999, f"gradients are nearly identical (cosine {cosine:.5f})"
+
+
+@pytest.mark.unit
+def test_a_fixed_sigma_scores_every_weighting_on_the_same_scale(config, source):
+    """The A/B between weightings needs one number both arms report alike.
+
+    ``loss_flow`` is not it: the same predictions score differently under each
+    weighting. The unweighted error at a pinned noise level must not move.
+    """
+    model = MDPropagator(config).eval()
+    batch = _batch(source)
+    sigma = 0.5 * config.sigma_data
+    seen = {}
+    for weighting in ("edm", "velocity"):
+        loss_fn = OperatorFlowLoss(config, LossConfig(weighting=weighting))
+        gen = torch.Generator().manual_seed(7)
+        with torch.no_grad():
+            _, seen[weighting] = loss_fn(model, batch, generator=gen, sigma=sigma)
+    assert seen["edm"]["sigma_median"] == pytest.approx(sigma)
+    assert seen["edm"]["target_rmse_A"] == pytest.approx(seen["velocity"]["target_rmse_A"], rel=1e-6)
+    assert seen["edm"]["loss_flow"] != pytest.approx(seen["velocity"]["loss_flow"], rel=1e-3)
+
+
+@pytest.mark.unit
+def test_fixed_grid_validation_does_not_depend_on_the_training_seed(config, source, tmp_path):
+    """Seed-to-seed spread is the error bar of the A/B; it must not include validation noise."""
+    model = MDPropagator(config)
+    ds = WindowDataset([source], lag_frames_max=20, seed=0, samples_per_epoch=16)
+    grid = (0.1, 1.0, 10.0)
+    scores = []
+    for seed in (0, 5):
+        cfg = TrainConfig(
+            steps=1, batch_size=2, val_batches=2, device="cpu", amp_dtype="none",
+            out_dir=str(tmp_path), seed=seed, val_sigma_grid=grid,
+        )
+        scores.append(Trainer(model, ds, cfg, val_dataset=ds).validate())
+    keys = [f"rmse_A@{r:.3g}sd" for r in grid]
+    assert all(k in scores[0] for k in keys)
+    assert [scores[0][k] for k in keys] == [scores[1][k] for k in keys]
+    # error falls as the input carries more of the answer
+    assert scores[0][keys[0]] < scores[0][keys[-1]]

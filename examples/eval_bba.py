@@ -77,6 +77,8 @@ def main() -> None:
                         help="leading rollout steps discarded before the comparison")
     parser.add_argument("--mobility-starts", type=int, default=48)
     parser.add_argument("--clash-starts", type=int, default=48)
+    parser.add_argument("--bond-starts", type=int, default=4,
+                        help="the default reproduces earlier reports; 4 is too few to put an interval on")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--out", default=None)
     parser.add_argument("--baseline", default=None, help="a previous --out JSON to compare against")
@@ -158,10 +160,12 @@ def main() -> None:
     print(f"\n  composed / direct = {sg['composed_over_direct']:.3f}  95% CI [{lo:.3f}, {hi:.3f}]")
     print(f"  -> {sg['verdict']}")
 
-    chem = bonded_geometry(sampler, system, source, lag=args.rollout_lag)
-    print("\n=== 2. chemistry: RMS bond deviation ===")
+    chem = bonded_geometry(sampler, system, source, lag=args.rollout_lag, n_starts=args.bond_starts)
+    chem["model_bond_rms_ci"] = percentile_ci(bootstrap_mean(chem["model_bond_rms_per_start_A"], seed=19))
+    print(f"\n=== 2. chemistry: RMS bond deviation ({len(chem['model_bond_rms_per_start_A'])} starts) ===")
     print(
         f"  MD {chem['md_bond_rms_A']:.3f} A   model {chem['model_bond_rms_A']:.3f} A"
+        f" [{chem['model_bond_rms_ci'][0]:.3f}, {chem['model_bond_rms_ci'][1]:.3f}]"
         f"   isotropic control {chem['isotropic_bond_rms_A']:.3f} A"
     )
 

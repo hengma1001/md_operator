@@ -342,6 +342,9 @@ def bonded_geometry(sampler: Sampler, system, source, *, lag: int, n_starts: int
         "md_bond_rms_A": float(np.mean(md)),
         "model_bond_rms_A": float(np.mean(model)),
         "isotropic_bond_rms_A": float(np.mean(isotropic)),
+        # per start, so a caller can bootstrap or pair them across checkpoints
+        "md_bond_rms_per_start_A": np.asarray(md),
+        "model_bond_rms_per_start_A": np.asarray(model),
     }
 
 

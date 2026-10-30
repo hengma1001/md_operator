@@ -252,12 +252,25 @@ class OperatorFlowLoss(nn.Module):
             return 1.0 / t**2
         return torch.ones_like(sigma)
 
-    def forward(self, model, batch: dict, generator: torch.Generator | None = None) -> tuple[Tensor, dict]:
+    def forward(
+        self,
+        model,
+        batch: dict,
+        generator: torch.Generator | None = None,
+        sigma: float | None = None,
+    ) -> tuple[Tensor, dict]:
         """Return ``(loss, metrics)`` for one collated batch of windows.
 
         Pass ``generator`` to make the noise draw reproducible -- validation must,
         or successive evaluations of the same weights differ by a few percent,
         which is the same order as the effects being compared.
+
+        Pass ``sigma`` (Angstrom) to evaluate every window at that one noise
+        level instead of drawing from the training band. ``target_rmse_A`` is
+        then the unweighted error at that level, which is the only loss-side
+        number that compares across weightings: ``loss_flow`` is scaled by the
+        run's own weighting, so two runs differing only in ``weighting`` report
+        incommensurable losses on identical predictions.
         """
         cfg = self.config
         lc = self.loss_config
@@ -270,16 +283,20 @@ class OperatorFlowLoss(nn.Module):
 
         state, y, transform = encode_window(history, target, mask, cfg, system.reference_xyz)
 
-        t, sigma = sample_flow_time(
-            b,
-            device=device,
-            time_dist=lc.time_dist,
-            p_mean=lc.p_mean,
-            p_std=lc.p_std,
-            sigma_data=cfg.sigma_data,
-            t_min=lc.t_min,
-            generator=generator,
-        )
+        if sigma is not None:
+            sigma = torch.full((b,), float(sigma), device=device, dtype=torch.float32)
+            t = sigma_to_t(sigma)
+        else:
+            t, sigma = sample_flow_time(
+                b,
+                device=device,
+                time_dist=lc.time_dist,
+                p_mean=lc.p_mean,
+                p_std=lc.p_std,
+                sigma_data=cfg.sigma_data,
+                t_min=lc.t_min,
+                generator=generator,
+            )
         eps = torch.randn(y.shape, device=device, dtype=y.dtype, generator=generator)
         eps = eps * mask.unsqueeze(-1).to(eps.dtype)
         y_noisy = y + sigma[:, None, None] * eps
