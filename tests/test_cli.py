@@ -153,10 +153,11 @@ def test_from_scratch_and_seed_flags_are_recorded_in_the_checkpoint(workspace, t
     config.write_text(yaml.safe_dump(spec))
 
     out = tmp_path / "scratch"
-    assert main(["train", str(config), "--from-scratch", "--seed", "3", "--out-dir", str(out)]) == 0
+    assert main(["train", str(config), "--from-scratch", "--seed", "3", "--steps", "1", "--out-dir", str(out)]) == 0
     train_config = torch.load(out / "final.pt", map_location="cpu", weights_only=False)["train_config"]
     assert train_config["init_from"] is None
     assert train_config["seed"] == 3
+    assert train_config["steps"] == 1
 
 
 @pytest.mark.unit

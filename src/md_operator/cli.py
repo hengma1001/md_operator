@@ -122,6 +122,8 @@ def cmd_train(args: argparse.Namespace) -> int:
         train_cfg.out_dir = args.out_dir
     if args.seed is not None:
         train_cfg.seed = args.seed
+    if args.steps is not None:
+        train_cfg.steps = args.steps
 
     window = spec.get("window", {})
     if "mdcath" in spec:
@@ -217,6 +219,9 @@ def main(argv: list[str] | None = None) -> int:
         "--from-scratch", action="store_true", help="ignore any pretrained checkpoint and start from random weights"
     )
     p_train.add_argument("--seed", type=int, default=None, help="overrides train.seed")
+    p_train.add_argument(
+        "--steps", type=int, default=None, help="overrides train.steps; the cosine schedule stretches with it"
+    )
     p_train.set_defaults(func=cmd_train)
 
     p_roll = sub.add_parser("rollout", help="generate a trajectory from a checkpoint")

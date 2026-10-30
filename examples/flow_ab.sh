@@ -8,6 +8,8 @@
 #   GPUS="1 3 4" examples/flow_ab.sh eval       # every trained run without an eval.json
 #                examples/flow_ab.sh compare    # the paired report
 #
+# STEPS=40000 retrains at that budget under runs/flowab_40000/.
+#
 # ARMS="edm velocity min_snr" adds the optional third arm. SEEDS defaults to
 # "0 1 2". Jobs are spread over GPUS round-robin, one per GPU at a time; the
 # script waits for every job it started. Re-running a stage skips finished work,
@@ -23,8 +25,11 @@ STAGE=${1:?usage: flow_ab.sh pilot|train|eval|compare}
 GPUS=(${GPUS:-0})
 ARMS=(${ARMS:-edm velocity})
 SEEDS=(${SEEDS:-0 1 2})
-ROOT=${ROOT:-runs/flowab}
-LOGS=${LOGS:-logs/training/flowab}
+# STEPS=40000 is the protocol's fallback when the 20k pilot fails the gate; it
+# gets its own run and log directories so the two budgets never mix.
+STEPS=${STEPS:-}
+ROOT=${ROOT:-runs/flowab${STEPS:+_${STEPS}}}
+LOGS=${LOGS:-logs/training/flowab${STEPS:+_${STEPS}}}
 BIN=.venv/bin
 
 config_for() {
@@ -56,7 +61,7 @@ train_one() {
   local arm=$1 seed=$2 out=$ROOT/${1}_s$2
   [[ -f $out/final.pt ]] && { echo "[flow_ab] $out done, skipping"; return; }
   launch "train_${arm}_s${seed}" "$BIN/md-operator" train "$(config_for "$arm")" \
-    --from-scratch --seed "$seed" --out-dir "$out"
+    --from-scratch --seed "$seed" --out-dir "$out" ${STEPS:+--steps "$STEPS"}
 }
 
 eval_one() {

@@ -159,4 +159,29 @@ land in `runs/flowab/<arm>_s<seed>/`, logs in `logs/training/flowab/`.
 
 ## Results
 
-*(empty until the runs exist)*
+### Stage 1 — pilot at 20k steps: **failed the gate** (2026-10-30)
+
+`runs/flowab/edm_s0`, full evaluation protocol.
+
+| gate | threshold | pilot | warm-started reference |
+|---|---|---|---|
+| bond RMS | ≤ 0.30 Å | **0.332 Å** [0.328, 0.335] | 0.131 Å |
+| lag fraction | ≥ 30% | 82% [72, 93] | 78% [61, 100] |
+
+It failed on chemistry alone. The dynamics are already at the warm start's
+level or better:
+
+* lag fraction 82% [72, 93];
+* semigroup 1.034 [0.980, 1.091], whose interval includes 1, where the warm
+  start's excluded it;
+* mobility Pearson 0.986.
+
+The atom geometry is not. Closest non-bonded contact is 0.81 Å, against
+1.29 Å for the warm start. That fits what the training configs already said
+the warm start was worth: the stereochemistry in the pretrained atom stack.
+
+Validation bond loss was still falling when the cosine schedule ran the
+learning rate out: 0.089 at 10k, 0.068 at 20k, against the warm start's
+0.054. So the protocol's fallback, rerunning at 40k steps, has a concrete
+reason to work. It goes under `runs/flowab_40000/` (`STEPS=40000`); the 20k
+pilot stays as a record and takes no part in the comparison.
