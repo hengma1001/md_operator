@@ -185,3 +185,24 @@ learning rate out: 0.089 at 10k, 0.068 at 20k, against the warm start's
 0.054. So the protocol's fallback, rerunning at 40k steps, has a concrete
 reason to work. It goes under `runs/flowab_40000/` (`STEPS=40000`); the 20k
 pilot stays as a record and takes no part in the comparison.
+
+### Stage 1 — pilot at 40k steps: **passed** (2026-10-30)
+
+`runs/flowab_40000/edm_s0`.
+
+| gate | threshold | 40k pilot | 20k pilot |
+|---|---|---|---|
+| bond RMS | ≤ 0.30 Å | **0.219 Å** [0.217, 0.222] | 0.332 |
+| lag fraction | ≥ 30% | **82%** [72, 94] | 82% |
+
+The extra steps went into chemistry. Bond RMS fell by a third and the closest
+contact rose from 0.81 to 1.01 Å, while the dynamics stayed where they were:
+lag fraction 82%, semigroup 1.049 [0.995, 1.107], mobility 0.987.
+
+Validation bond loss ended at 0.043, *below* the warm start's 0.054, yet the
+sampled bond RMS is still higher (0.219 against 0.131 Å). The validation
+term scores a one-shot prediction at a training noise level; the evaluator
+scores the end of a 32-step solve. A noted gap, not a gate input.
+
+Stage 2 therefore runs at 40k steps. The arms are `edm`, `velocity` and
+`min_snr`, with seeds 0–2. This pilot is `edm` seed 0.
