@@ -45,24 +45,38 @@ class LossConfig:
     """Knobs of the training objective (not of the model)."""
 
     #: How each noise level is weighted. Writing Karras' EDM weight as
-    #: ``(1 + SNR)/sigma_d^2`` with ``SNR = sigma_d^2/sigma^2`` makes the problem
-    #: visible: it **diverges as sigma goes to zero**. It equalizes error in the
+    #: ``(1 + SNR)/sigma_d^2`` with ``SNR = sigma_d^2/sigma^2`` shows that
+    #: it **diverges as sigma goes to zero**. It equalizes error in the
     #: network's raw output, which is not the same as equalizing how much the
     #: task depends on the conditioning.
     #:
-    #: That distinction is not academic. Conditioning (lag, temperature) is only
-    #: load-bearing at high noise, where the noisy input does not already reveal
-    #: the answer -- and under ``"edm"`` that regime carries **0.7% of the
-    #: gradient** despite being half the samples. Two runs confirmed the
-    #: consequence: the lag response came out at 9% and -2% of what the data
-    #: shows, on two different datasets.
+    #: The hypothesis that followed: conditioning (lag, temperature) is only
+    #: load-bearing at high noise, where the noisy input does not already
+    #: reveal the answer, so EDM should starve it. Two runs seemed to confirm
+    #: it, with lag responses of 9% and -2%. **Both ran on the autocast-frozen
+    #: trainer, and the controlled test refutes the hypothesis.** In the
+    #: seed-paired A/B from random initialization (docs/flow_ab_protocol.md,
+    #: BBA, 3 seeds, 40k steps):
     #:
-    #: * ``"edm"`` -- Karras. Correct for unconditional generation, and the
-    #:   reason to keep it as an option, but it starves conditioning.
+    #: ==========  =============  ========  =================  ===============
+    #: weighting   lag response   bond RMS  closest contact    error, 0.05 sd
+    #: ==========  =============  ========  =================  ===============
+    #: edm         83%            0.231 A   1.01 A             0.307 A
+    #: min_snr     84% (+1.2)     0.325 A   0.85 A             0.363 A
+    #: velocity    82% (-1.0)     0.376 A   0.76 A             0.364 A
+    #: ==========  =============  ========  =================  ===============
+    #:
+    #: Moving weight to high noise works as designed: high-noise error falls
+    #: (by under 0.5%) and low-noise error rises (by ~18%). But high noise was
+    #: not the bottleneck, and low-noise accuracy is what sets the geometry at
+    #: the end of the solve.
+    #:
+    #: * ``"edm"`` -- Karras. The default, and the best measured here.
     #: * ``"min_snr"`` -- ``(1 + min(SNR, gamma))/sigma_d^2``. Caps the low-noise
     #:   blow-up; at ``gamma = 5`` the high-noise share of the gradient goes from
-    #:   0.7% to 20%, while enough low-noise weight remains to keep local
-    #:   geometry sharp.
+    #:   0.7% to 20% (in the old ESMFold2 band). It was expected to keep
+    #:   local geometry sharp; measured, it costs +41% bond RMS for +1.2
+    #:   points of lag response.
     #: * ``"velocity"`` -- ``1/t^2``, literal flow matching. It weights the
     #:   *noise* end harder than EDM, not the data end -- the opposite of what
     #:   this line said until it was measured. Scoring each level by its weight

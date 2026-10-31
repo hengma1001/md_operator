@@ -206,3 +206,58 @@ scores the end of a 32-step solve. A noted gap, not a gate input.
 
 Stage 2 therefore runs at 40k steps. The arms are `edm`, `velocity` and
 `min_snr`, with seeds 0–2. This pilot is `edm` seed 0.
+
+### Stage 2 — the A/B: **velocity null, min_snr mixed; EDM stays** (2026-10-30)
+
+`runs/flowab_40000/`, three arms, seeds 0–2, 40k steps, from scratch. Full
+report: `runs/flowab_40000/comparison.txt`. Differences are `arm − edm`, with
+the decision interval (the union of hierarchical bootstrap and t over seeds).
+
+| metric | edm | velocity − edm | min_snr − edm |
+|---|---|---|---|
+| **lag fraction** (primary) | 83.0% | −1.0 [−2.7, +0.6] pts | **+1.2 [+0.9, +1.5]** pts |
+| bond RMS (guardrail, margin +0.023 Å) | 0.231 Å | +0.146 [+0.119, +0.172] **breached** | +0.094 [+0.075, +0.113] **breached** |
+| mean closest contact (guardrail, margin −0.10 Å) | 1.01 Å | −0.25 [−0.30, −0.20] **breached** | −0.16 [−0.19, −0.13] **breached** |
+| semigroup (guardrail, margin 0.03) | 1.060 | held | held |
+| mobility Pearson | 0.987 | +0.000 | +0.000 |
+| folded fraction (MD 4%) | 22% | −4 pts, seeds disagree | −0 pts, seeds disagree |
+
+Decisions under the rules above:
+
+* **velocity: null.** Its interval on the primary includes 0. The point
+  estimate is negative, and two guardrails are breached by well over their
+  margins. Not adopted.
+* **min_snr: mixed.** It is positive on the primary, but by 1.2 points,
+  against a breach of +41% bond RMS and 0.16 Å closer contacts. Reported and
+  stopped, as the rules say. In my reading the trade is not close.
+* Stage 4 (NuG2) does not run: nothing was adopted.
+
+**Mechanism.** The fixed-noise validation error shows exactly the trade the
+weighting was designed to make, and that it doesn't pay. Every seed of both
+reweighted arms is better at high noise and worse at low noise:
+
+| σ/σ_d | 0.05 | 0.14 | 0.37 | 1 | 2.7 | 7.4 | 20 |
+|---|---|---|---|---|---|---|---|
+| edm (Å) | 0.307 | 0.612 | 1.138 | 2.077 | 3.614 | 4.975 | 5.659 |
+| velocity − edm | +0.057 | +0.077 | +0.055 | +0.027 | −0.012 | −0.020 | −0.013 |
+| min_snr − edm | +0.056 | +0.056 | +0.022 | −0.002 | −0.007 | −0.003 | −0.003 |
+
+The high-noise gain is under 0.5%; the low-noise loss is about 18%. Low-noise
+accuracy is what sets the atom geometry at the end of the solve, and the lag
+response was never limited by the high-noise regime: EDM reaches 83% without
+help. The premise that EDM "starves conditioning" came from the 9% and −2%
+runs, and both of those ran on the autocast-frozen trainer.
+
+**The clipping confound** (raised before the analysis). Velocity's raw
+gradient is about 10× EDM's, so it was clipped at every logged interval (median
+|g| 8.9 over the last 10k steps). EDM and min_snr were not clipped at all in
+the second half. So velocity's result is partly "under permanent clipping."
+min_snr has no such confound and moves the same way, by about two-thirds as
+much. So the direction is the weighting's, not the clip's. A
+magnitude-matched velocity arm could close some of velocity's extra gap to
+min_snr, but no plausible version of it gets back to EDM.
+
+**Seed-to-seed spread is small** for every metric except coverage. Per-seed
+lag fractions lie within 2 points; bond RMS within 0.02 Å. Coverage (folded
+fraction) varies by 7 points between seeds of a single arm, so it can't
+separate these arms at three seeds.
