@@ -261,3 +261,33 @@ min_snr, but no plausible version of it gets back to EDM.
 lag fractions lie within 2 points; bond RMS within 0.02 Å. Coverage (folded
 fraction) varies by 7 points between seeds of a single arm, so it can't
 separate these arms at three seeds.
+
+### Stage 2b — the full flow-matching recipe (amendment, written before it ran, 2026-10-31)
+
+Requested after Stage 2. Arm `flow_full` (`train_bba_1fme_flow_full.yaml`)
+uses velocity weighting **and** flow matching's own time distribution,
+`t = sigmoid(N(0, 1))` with no `ln σ_data` shift. Against `edm` it changes
+three loss keys (`weighting`, `time_dist`, `p_std`), so it compares recipes,
+not one knob. Same seeds 0–2, 40k steps, from scratch, same evaluation. It is
+compared against the existing `edm` and `velocity` runs, with the endpoints,
+margins and decision rules unchanged.
+
+**Where it trains**, measured on 10⁶ draws at σ_data = 6:
+
+| | median σ/σ_d | P(σ > σ_d) | P(σ > 4σ_d) | P(σ > 16σ_d) |
+|---|---|---|---|---|
+| `edm` / `velocity` arms | 1.00 | 49.9% | 17.8% | 3.2% |
+| `flow_full` | 0.17 | 3.6% | 0.08% | 0.000% |
+
+The sampler starts at σ = 16σ_d, a level this arm essentially never trains on.
+
+**Prediction:**
+* Lag fraction **below** `edm`'s, probably by a lot. Conditioning acts at high
+  noise, and this arm barely trains there.
+* Low-noise validation error **at or below** `edm`'s.
+* Bond RMS uncertain. The low-noise emphasis should help it, but the first
+  solver steps run where the network is untrained.
+
+If the lag fraction comes out at or above `edm`'s, the explanation in Stage 2
+(the lag response is set by the high-noise regime) is wrong and has to be
+revisited.

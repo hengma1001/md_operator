@@ -1,0 +1,96 @@
+# BBA with the full conditional-flow-matching recipe: velocity weighting AND
+# flow matching's own time distribution, t ~ sigmoid(N(0, 1)) in path time.
+#
+# This is the arm train_bba_1fme_flow.yaml deliberately left out. That config
+# changes only the weighting; this one also moves the training band, which
+# is the part of "flow matching" the A/B never tested.
+#
+# Against examples/train_bba_1fme.yaml (EDM) it differs in three loss keys:
+# weighting, time_dist and p_std. So, unlike the velocity arm, it compares
+# recipes, not a single knob. See docs/flow_ab_protocol.md, Stage 2b, for the
+# prediction recorded before it ran.
+#
+#   md-operator train examples/train_bba_1fme_flow_full.yaml --from-scratch --steps 40000
+
+pretrained: /homes/heng.ma/Research/pkgs/mol_ensemble_gen/runs/finetune_v5_flow/checkpoint.pt
+
+# 1.114M frames; the last 10% is held out as a contiguous block of time. A
+# random frame split would leak -- a held-out frame sits 200 ps from a trained
+# neighbour. BBA folds and unfolds repeatedly, so the tail still contains both
+# states.
+data:
+  - name: 1FME-0_train
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/1FME-0/1FME-0-protein/1FME-0.pdb
+    trajectory: data/1FME-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 325.0
+    frame_end: 1003000
+
+val_data:
+  - name: 1FME-0_val
+    topology: /nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/1FME-0/1FME-0-protein/1FME-0.pdb
+    trajectory: data/1FME-0_heavy.npy
+    frame_interval_ps: 200.0
+    temperature_k: 325.0
+    frame_start: 1003000
+
+model:
+  target: displacement
+  # Measured: the log-uniform median lag is ~10 ns, where the superposed
+  # displacement is ~6 A.
+  sigma_data: 6.0
+  history_len: 2
+  lag_conditioning: true
+  lag_ref_ps: 10000.0          # 10 ns, the geometric-mean lag
+  # A single temperature, so there is nothing to condition on -- and leaving it
+  # off is what makes this a clean test of the lag axis.
+  temperature_conditioning: false
+  self_conditioning: true
+  superpose_window: true
+  # No ESMFold2 conditioning cache exists for 1FME. It matters little here: for
+  # a single system s_inputs is a constant the model absorbs immediately, and
+  # the warm start's real value is the all-atom stereochemistry in the atom
+  # stack, which still applies.
+  learned_topology_conditioning: true
+  state_position_scale: 16.0
+  state_velocity_scale: 6.0
+
+window:
+  # 1 to 2500 frames == 0.2 ns to 500 ns, log-uniform over 3.4 decades. The
+  # widest window spans 2 * 2500 frames against 1.0M, so no shortage of starts.
+  lag_frames_min: 1
+  lag_frames_max: 2500
+  lag_sampling: loguniform
+  history_spacing: lag
+
+loss:
+  weighting: velocity
+  time_dist: logitnormal_t
+  # Flow matching's standard band: t = sigmoid(N(0, 1)), with no ln(sigma_data)
+  # shift. At sigma_data = 6 this puts the median sigma at 0.17 sigma_data and
+  # only 3.6% of samples above sigma_data.
+  p_mean: 0.0
+  p_std: 1.0
+  self_cond_prob: 0.5
+  # The PDB supplies real connectivity (255 bonds, 1.427 A mean), so this needs
+  # no inferred bonds, unlike the mdCATH path.
+  bond_weight: 0.05
+  semigroup_weight: 0.0
+
+train:
+  steps: 20000
+  batch_size: 32
+  lr: 5.0e-5
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 300
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  num_workers: 4
+  log_every: 50
+  val_every: 2000
+  val_batches: 20
+  ckpt_every: 5000
+  out_dir: runs/bba_1fme_flowfull
+  seed: 0
+  device: cuda

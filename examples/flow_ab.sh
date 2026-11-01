@@ -10,7 +10,8 @@
 #
 # STEPS=40000 retrains at that budget under runs/flowab_40000/.
 #
-# ARMS="edm velocity min_snr" adds the optional third arm. SEEDS defaults to
+# ARMS="edm velocity min_snr" adds the optional third arm; flow_full is the
+# full flow-matching recipe (Stage 2b). SEEDS defaults to
 # "0 1 2". Jobs are spread over GPUS round-robin, one per GPU at a time; the
 # script waits for every job it started. Re-running a stage skips finished work,
 # so an interrupted stage resumes rather than restarts.
@@ -37,6 +38,7 @@ config_for() {
     edm) echo examples/train_bba_1fme.yaml ;;
     velocity) echo examples/train_bba_1fme_flow.yaml ;;
     min_snr) echo examples/train_bba_1fme_minsnr.yaml ;;
+    flow_full) echo examples/train_bba_1fme_flow_full.yaml ;;
     *) echo "unknown arm $1" >&2; exit 2 ;;
   esac
 }
