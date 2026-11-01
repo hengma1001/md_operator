@@ -291,3 +291,47 @@ The sampler starts at σ = 16σ_d, a level this arm essentially never trains on.
 If the lag fraction comes out at or above `edm`'s, the explanation in Stage 2
 (the lag response is set by the high-noise regime) is wrong and has to be
 revisited.
+
+### Stage 2b results (2026-10-31)
+
+Report: `runs/flowab_40000/comparison_flow_full.txt`. Differences are
+`flow_full − edm`, pooled over seeds 0–2; brackets are the decision interval.
+
+| endpoint | `edm` | `flow_full` | difference | verdict |
+|---|---|---|---|---|
+| lag fraction (primary) | 83.0% | 73.5% | −9.6 [−18.1, −1.0] pts | excludes 0, negative |
+| bond RMS | 0.231 Å | 0.175 Å | −0.056 [−0.071, −0.040] Å | held (better) |
+| mean closest contact | 1.01 Å | 1.12 Å | +0.10 [−0.11, +0.31] Å | inconclusive |
+| semigroup ratio | 1.060 | 1.073 | +0.013 [−0.038, +0.064] | inconclusive |
+| mobility Pearson | 0.9865 | 0.9867 | +0.0002 [−0.003, +0.004] | — |
+
+**Outcome: reject.** The primary interval excludes 0 on the wrong side, and
+every seed is lower (−6.4, −13.2, −9.1 pts).
+
+**Against the prediction:**
+* Lag fraction below `edm`'s: **confirmed**, by about 10 points. That is
+  "clearly", not "by a lot". The Stage 2 explanation, that the lag response is
+  set in the high-noise regime, survives a test it could have failed.
+* Low-noise validation error at or below `edm`'s: **confirmed**. It is lower
+  at σ ≤ 0.37σ_d in 3/3 seeds (−0.024 Å at 0.05σ_d) and higher at σ ≥ 2.7σ_d
+  in 3/3 (+0.30 Å at 20σ_d).
+* Bond RMS: it went the good way, −24%, in every seed. Starting the solver
+  where the network is barely trained did not cost chemistry.
+
+**Descriptive, not decided on.** For both of these the frame bootstrap is too
+narrow, so only the t-over-seeds intervals are quoted:
+* Folded fraction is 6.8% against `edm`'s 22.0% and MD's 3.5%; the difference
+  is −15.3 pts [−23.1, −7.4]. `edm` over-folds about 6×, `flow_full` about 2×.
+* Inside the MD band: 98.0% against 92.6%, a difference of +5.4 pts
+  [+1.6, +9.2].
+
+So this arm trades conditioning strength (the primary) for chemistry and a
+closer equilibrium distribution. These are two of the things EDM does worst.
+The rules reject it, and that stands. But the trade suggests a time
+distribution that keeps EDM's high-noise coverage and adds low-noise mass.
+That would be a new, separately pre-registered arm, not a re-reading of this
+one.
+
+**Clipping:** `flow_full` was clipped on 100% of logged steps in the second
+half (median |g| 5.5; `edm` 0.71, 0%). The confound recorded for `velocity`
+applies here too.
