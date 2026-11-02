@@ -335,3 +335,47 @@ one.
 **Clipping:** `flow_full` was clipped on 100% of logged steps in the second
 half (median |g| 5.5; `edm` 0.71, 0%). The confound recorded for `velocity`
 applies here too.
+
+### Stage 3 — ODE-solver error profile (descriptive, 2026-11-02)
+
+`compare_ode_solvers.py` with its defaults: 24 starts × 8 samples at a 5 ns
+lag, paired by seed. The reference is the σ-space Karras solver at 256 steps.
+It was run on the best seed of each arm by the primary endpoint: `edm_s1`,
+`velocity_s1`, `min_snr_s1` and `flow_full_s0`. Output is in
+`runs/flowab_40000/<run>/ode_solvers.json` and the logs are
+`logs/training/flowab_40000/ode_*.log`.
+
+RMSD to the converged sample, in Å (bootstrap 95% CIs are within about ±10%):
+
+| solver | steps | `edm` | `velocity` | `min_snr` | `flow_full` |
+|---|---|---|---|---|---|
+| σ / karras | 4 | 1.72 | 1.86 | 1.78 | 1.72 |
+| t / karras | 4 | 0.91 | 0.87 | 0.90 | 0.92 |
+| σ / karras | 8 | 0.33 | 0.35 | 0.34 | 0.31 |
+| t / karras | 8 | 0.35 | 0.32 | 0.35 | 0.36 |
+| σ / karras | 16 | 0.082 | 0.084 | 0.088 | 0.078 |
+| t / karras | 16 | 0.122 | 0.107 | 0.126 | 0.132 |
+| σ / karras | 32 | 0.025 | 0.024 | 0.026 | 0.023 |
+| t / karras | 32 | 0.043 | 0.035 | 0.043 | 0.045 |
+
+* **The profile does not depend on the training objective.** All four arms
+  agree within their CIs at every step count. That includes `flow_full`,
+  even though it never trained at the σ = 16σ_d where the solver starts.
+  Whatever the objective changes, it is not how hard the ODE is to integrate.
+* **The t-space solver wins only at 4 steps** (−47% to −54% in every arm). It
+  also fixes the 4-step chemistry: bond RMS 0.24–0.40 Å, against 0.81–1.04 Å
+  in σ-space. The two are about even at 8 steps (−10% to +16%). At 16 and 32
+  steps, t-space is **28–95% worse** in relative terms, which corrects the
+  "ties at ≥16" summary of §6.3. In absolute terms the gap is at most 0.05 Å,
+  against a 5.5 Å MD step. Part of the relative gap is the reference itself:
+  a σ-space solve converges toward its own 256-step discretization.
+* `t/linear` is far worse everywhere above 4 steps (+250% to +1060%). It is not
+  a usable schedule here. `t/shifted` is between the two Karras schedules.
+* **Step size:** at convergence every arm steps 4.8–4.9 Å against MD's 5.5 Å,
+  so all of them under-displace by about 12%. That is true of all three
+  objectives, so it is not something the objective sets. At 4 steps the
+  t-space solver shrinks the step further, to 4.1–4.3 Å, while σ-space
+  overshoots to 6.0–6.1 Å.
+
+**Practical reading:** use t/karras for rollouts at 4 steps, and σ/karras at 16
+steps or more. At 8 steps either is fine. This holds for every objective tried.
