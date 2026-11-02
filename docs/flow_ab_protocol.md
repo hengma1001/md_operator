@@ -365,8 +365,10 @@ RMSD to the converged sample, in Å (bootstrap 95% CIs are within about ±10%):
 * **The t-space solver wins only at 4 steps** (−47% to −54% in every arm). It
   also fixes the 4-step chemistry: bond RMS 0.24–0.40 Å, against 0.81–1.04 Å
   in σ-space. The two are about even at 8 steps (−10% to +16%). At 16 and 32
-  steps, t-space is **28–95% worse** in relative terms, which corrects the
-  "ties at ≥16" summary of §6.3. In absolute terms the gap is at most 0.05 Å,
+  steps, t-space is **28–95% worse** in relative terms. In §6.3 the two tied
+  there, but that was the old warm-started checkpoint (σ/karras 0.116 Å at 16
+  steps). The from-scratch models are easier for the σ solver (0.08 Å), while
+  t-space is unchanged. So the high-step ranking depends on the checkpoint. In absolute terms the gap is at most 0.05 Å,
   against a 5.5 Å MD step. Part of the relative gap is the reference itself:
   a σ-space solve converges toward its own 256-step discretization.
 * `t/linear` is far worse everywhere above 4 steps (+250% to +1060%). It is not
