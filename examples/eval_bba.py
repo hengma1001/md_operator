@@ -66,8 +66,8 @@ def main() -> None:
     parser.add_argument("--semigroup-starts", type=int, default=24)
     parser.add_argument("--samples", type=int, default=16)
     parser.add_argument("--ode-steps", type=int, default=32)
-    parser.add_argument("--space", default="sigma", choices=("sigma", "t"),
-                        help="integrate the ODE in sigma (EDM) or in t (flow matching)")
+    parser.add_argument("--space", default="auto", choices=("auto", "sigma", "t"),
+                        help="integrate the ODE in sigma (EDM) or in t (flow matching); auto is t at <=8 steps")
     parser.add_argument("--schedule", default="karras", choices=("karras", "linear", "shifted"),
                         help="step placement when --space t")
     parser.add_argument("--rollout-steps", type=int, default=50)

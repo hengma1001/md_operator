@@ -39,10 +39,12 @@ from torch import Tensor
 from ..system import SystemConditioning
 
 __all__ = [
+    "AUTO_T_MAX_STEPS",
     "FLOW_SCHEDULES",
     "FlowOperator",
     "flow_time_grid",
     "karras_sigmas",
+    "resolve_space",
     "sample_flow_time",
     "sigma_to_t",
     "t_to_sigma",
@@ -53,6 +55,21 @@ __all__ = [
 
 #: Step placements available to the flow-matching solver; see :func:`flow_time_grid`.
 FLOW_SCHEDULES = ("karras", "linear", "shifted")
+
+#: ``space="auto"`` integrates in ``t`` at this many steps or fewer, in ``sigma``
+#: above it. Measured on every BBA objective (docs/flow_ab_protocol.md, Stage 3)
+#: and on NuG2 (architecture §6.3): ``t`` is ~50% closer to the converged sample
+#: at 4 steps, the two are even at 8, and ``sigma`` is closer from 16 up.
+AUTO_T_MAX_STEPS = 8
+
+
+def resolve_space(space: str, steps: int) -> str:
+    """``"auto"`` -> ``"t"`` or ``"sigma"`` by step count; anything else is checked and passed through."""
+    if space == "auto":
+        return "t" if steps <= AUTO_T_MAX_STEPS else "sigma"
+    if space not in ("sigma", "t"):
+        raise ValueError(f"unknown space {space!r} (expected 'auto', 'sigma' or 't')")
+    return space
 
 #: Log-normal noise-sampling band, in units of ``sigma_data`` (EDM/Karras).
 TRAIN_NOISE_LOG_MEAN = -1.2
@@ -280,7 +297,7 @@ class FlowOperator:
         cache: bool = True,
         guidance=None,
         return_trace: bool = False,
-        space: str = "sigma",
+        space: str = "auto",
         schedule: str = "karras",
         shift: float = 3.0,
     ) -> Tensor | tuple[Tensor, list[Tensor]]:
@@ -309,11 +326,14 @@ class FlowOperator:
             early the sample commits.
         space:
             Which variable the ODE is integrated in. ``"sigma"`` is the EDM
-            probability flow on the Karras grid -- the default, and what every
-            number recorded for this project was produced with. ``"t"`` is the
-            flow-matching ODE ``dy/dt = v(y_t, t)``, which steps the velocity
-            read straight off the network instead of reconstructing it from a
-            ``y0`` prediction.
+            probability flow on the Karras grid. ``"t"`` is the flow-matching
+            ODE ``dy/dt = v(y_t, t)``, which steps the velocity read straight
+            off the network instead of reconstructing it from a ``y0``
+            prediction. ``"auto"`` -- the default -- picks ``"t"`` at
+            :data:`AUTO_T_MAX_STEPS` steps or fewer and ``"sigma"`` above, the
+            better of the two at each budget. Above 8 steps it is exactly
+            ``"sigma"``, which is what every number recorded before it was
+            produced with.
 
             The two solve the *same* ODE: the probability flow in sigma and the
             flow-matching ODE in t are one object under ``sigma = t/(1-t)``, and
@@ -328,8 +348,7 @@ class FlowOperator:
         """
         if sampler not in ("euler", "heun"):
             raise ValueError(f"unknown sampler {sampler!r} (expected 'euler' or 'heun')")
-        if space not in ("sigma", "t"):
-            raise ValueError(f"unknown space {space!r} (expected 'sigma' or 't')")
+        space = resolve_space(space, steps)
         if space == "t":
             return self._sample_flow(
                 system, state, lag_ps=lag_ps, temperature_k=temperature_k, steps=steps,

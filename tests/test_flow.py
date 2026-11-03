@@ -350,3 +350,27 @@ def test_every_schedule_actually_reaches_both_ends(schedule):
     g = flow_time_grid(24, t_max=t_max, t_min=t_min, schedule=schedule)
     assert abs(float(g[0]) - t_max) < 1e-5, "a schedule must start at the noise end it was given"
     assert abs(float(g[-1]) - t_min) < 1e-5, "and must finish at the data end"
+
+
+@pytest.mark.unit
+def test_auto_space_picks_t_at_few_steps_and_sigma_above():
+    from md_operator.model.flow import AUTO_T_MAX_STEPS, resolve_space
+
+    assert resolve_space("auto", 4) == "t"
+    assert resolve_space("auto", AUTO_T_MAX_STEPS) == "t"
+    assert resolve_space("auto", AUTO_T_MAX_STEPS + 1) == "sigma"
+    assert resolve_space("sigma", 4) == "sigma" and resolve_space("t", 32) == "t"
+    with pytest.raises(ValueError, match="space"):
+        resolve_space("angstrom", 4)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("steps,space", [(4, "t"), (16, "sigma")])
+def test_the_default_space_is_the_resolved_one_exactly(model, system, steps, space):
+    """The default must *be* the explicit solver, not merely close to it."""
+    flow = FlowOperator(model)
+    state = torch.randn(1, system.num_atoms, 6)
+    kw = dict(lag_ps=torch.tensor([10.0]), steps=steps)
+    default = flow.sample(system, state, generator=torch.Generator().manual_seed(0), **kw)
+    explicit = flow.sample(system, state, generator=torch.Generator().manual_seed(0), space=space, **kw)
+    assert torch.equal(default, explicit)

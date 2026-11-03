@@ -72,8 +72,8 @@ def main() -> None:
     ap.add_argument("--starts-per-block", type=int, default=12)
     ap.add_argument("--samples", type=int, default=16)
     ap.add_argument("--ode-steps", type=int, default=32)
-    ap.add_argument("--space", default="sigma", choices=("sigma", "t"),
-                    help="integrate the ODE in sigma (EDM) or in t (flow matching)")
+    ap.add_argument("--space", default="auto", choices=("auto", "sigma", "t"),
+                    help="integrate the ODE in sigma (EDM) or in t (flow matching); auto is t at <=8 steps")
     ap.add_argument("--schedule", default="karras", choices=("karras", "linear", "shifted"))
     ap.add_argument("--bond-lag", type=int, default=25)
     ap.add_argument("--semigroup-lag", type=int, default=25, help="short lag in frames; long is twice it")

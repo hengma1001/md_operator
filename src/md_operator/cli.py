@@ -181,6 +181,7 @@ def cmd_rollout(args: argparse.Namespace) -> int:
         temperature_k=args.temperature_k,
         steps=args.ode_steps,
         sampler=args.sampler,
+        space=args.space,
         generator=torch.Generator(device=args.device).manual_seed(args.seed),
     )
 
@@ -233,6 +234,9 @@ def main(argv: list[str] | None = None) -> int:
     p_roll.add_argument("--temperature-k", type=float, default=None)
     p_roll.add_argument("--replicas", type=int, default=1)
     p_roll.add_argument("--ode-steps", type=int, default=32)
+    p_roll.add_argument(
+        "--space", default="auto", choices=("auto", "sigma", "t"), help="ODE variable; auto is t at <=8 steps"
+    )
     p_roll.add_argument("--sampler", choices=["euler", "heun"], default="heun")
     p_roll.add_argument("--device", default="cuda")
     p_roll.add_argument("--seed", type=int, default=0)

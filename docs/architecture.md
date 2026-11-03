@@ -524,6 +524,15 @@ error bar, which is what section 6.1 predicts. That matters because a rollout
 pays the step count *per frame*: the regime where this helps is the regime where
 long rollouts are affordable.
 
+So `space="auto"`, the default of `sample`, `Sampler`, `md-operator rollout`
+and the eval scripts, integrates in `t` at 8 steps or fewer and in `sigma`
+above that (`AUTO_T_MAX_STEPS`). Above 8 steps it *is* the sigma solver, bit for
+bit, so every number recorded at 16 or more steps stands. The cut-off was
+re-measured on all four objectives of the flow A/B (`docs/flow_ab_protocol.md`,
+Stage 3). On every one, `t` was 47-54% closer at 4 steps, the two were even at
+8, and `sigma` was closer at 16 and 32. The gap at 16-32 steps is at most
+0.05 A.
+
 What it does not do is beat the converged answer. A four-step draw still sits
 0.35-0.94 A from where the same model goes with 256 steps, which is 17-18% of
 the step being predicted. Whether that is tolerable is a question about the

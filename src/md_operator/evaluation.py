@@ -164,10 +164,10 @@ class Sampler:
     n_samples: int = 16
     ode_steps: int = 24
     sampler: str = "heun"
-    #: Which variable the ODE integrates in: ``"sigma"`` (EDM probability flow,
-    #: the default and what every recorded number used) or ``"t"`` (the
-    #: flow-matching ODE). See :meth:`md_operator.model.flow.FlowOperator.sample`.
-    space: str = "sigma"
+    #: Which variable the ODE integrates in: ``"auto"`` (``"t"`` at 8 steps or
+    #: fewer, ``"sigma"`` above), ``"sigma"`` (EDM probability flow) or ``"t"``
+    #: (the flow-matching ODE). See :meth:`md_operator.model.flow.FlowOperator.sample`.
+    space: str = "auto"
     #: Step placement for ``space="t"``.
     schedule: str = "karras"
     #: Optional sampling-time energy guidance; see :mod:`md_operator.guidance`.
