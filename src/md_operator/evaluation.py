@@ -645,6 +645,8 @@ def conformational_coverage(
         temperature_k=source.temperature_k if sampler.cfg.temperature_conditioning else None,
         steps=sampler.ode_steps,
         sampler=sampler.sampler,
+        space=sampler.space,
+        schedule=sampler.schedule,
         guidance_spec=sampler.guidance_spec,
         generator=torch.Generator(device=device).manual_seed(seed),
     )
@@ -708,6 +710,8 @@ def rollout_stability(sampler: Sampler, system, source, *, lag: int, n_steps: in
         temperature_k=source.temperature_k if cfg.temperature_conditioning else None,
         steps=sampler.ode_steps,
         sampler=sampler.sampler,
+        space=sampler.space,
+        schedule=sampler.schedule,
         guidance_spec=sampler.guidance_spec,
         generator=torch.Generator(device=device).manual_seed(0),
     )
@@ -846,6 +850,8 @@ def semigroup_consistency(
             guidance_spec=sampler.guidance_spec,
             steps=sampler.ode_steps,
             sampler=sampler.sampler,
+            space=sampler.space,
+            schedule=sampler.schedule,
             generator=torch.Generator(device=sampler.device).manual_seed(seed + start + 1),
         )
         composed.append(_rms(result.frames[:, -1] - hist[:, -1]))

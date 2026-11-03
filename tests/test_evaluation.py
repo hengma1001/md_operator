@@ -533,3 +533,29 @@ def test_sampler_forwards_the_solver_choice(monkeypatch, model, system):
     assert seen.get("space") == "t", f"space was not forwarded: {sorted(seen)}"
     assert seen.get("schedule") == "shifted"
     assert seen.get("steps") == 3
+
+
+@pytest.mark.unit
+def test_every_rollout_endpoint_forwards_the_solver_choice(monkeypatch, model, system, source):
+    """Not just ``draw``: the endpoints that roll out must use the same solver.
+
+    They once passed ``steps`` and ``sampler`` but not ``space``, so under the
+    ``"auto"`` default an explicit ``--space sigma`` at 4 steps scored coverage
+    and rollout drift with t, and semigroup composed a t-space chain against a
+    sigma-space direct step.
+    """
+    from md_operator import evaluation as ev
+
+    spaces, real = [], ev.FlowOperator.sample
+
+    def spy(self, *args, **kw):
+        spaces.append((kw.get("space"), kw.get("schedule")))
+        return real(self, *args, **kw)
+
+    monkeypatch.setattr(ev.FlowOperator, "sample", spy)
+    smp = ev.Sampler(model=model, device="cpu", n_samples=2, ode_steps=2, space="sigma", schedule="shifted")
+    ev.semigroup_consistency(smp, system, source, lag=2, n_starts=2, n_md_starts=32)
+    ev.rollout_stability(smp, system, source, lag=2, n_steps=2, n_replicas=2)
+    native = torch.as_tensor(np.asarray(source.coords[0]), dtype=torch.float32)
+    ev.conformational_coverage(smp, system, source, native=native, lag=2, n_steps=3, burn_in=1, n_replicas=2)
+    assert spaces and set(spaces) == {("sigma", "shifted")}, f"solver choice lost on the way: {set(spaces)}"
