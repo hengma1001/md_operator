@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 __all__ = ["main"]
@@ -171,6 +172,11 @@ def cmd_rollout(args: argparse.Namespace) -> int:
     if args.replicas > 1:
         system = system.expand(args.replicas)
 
+    from .model.flow import few_step_warning
+
+    warning = few_step_warning(args.ode_steps, args.space)
+    if warning:
+        print(f"[md-operator] warning: {warning}", file=sys.stderr)
     history = seed_history(system.reference_xyz, model.config.history_len)
     result = rollout(
         FlowOperator(model),

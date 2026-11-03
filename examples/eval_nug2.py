@@ -39,6 +39,7 @@ from md_operator.evaluation import (
     semigroup_consistency,
     steric_clashes,
 )
+from md_operator.model.flow import few_step_warning
 from md_operator.training import Trainer
 
 PDB = "/nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/Protein-G/NuG2-0-protein/NuG2-0.pdb"
@@ -117,6 +118,8 @@ def main() -> None:
     blocks = held_out_blocks()
 
     print(f"checkpoint : {a.checkpoint}")
+    if warning := few_step_warning(a.ode_steps, a.space):
+        print(f"WARNING    : {warning}")
     print(f"held out   : {len(blocks)} blocks, {sum(hi - lo for lo, hi in blocks):,} frames "
           f"({sum(hi - lo for lo, hi in blocks) * DT / 1e6:.0f} us)\n")
 

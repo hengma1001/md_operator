@@ -42,6 +42,7 @@ __all__ = [
     "AUTO_T_MAX_STEPS",
     "FLOW_SCHEDULES",
     "FlowOperator",
+    "few_step_warning",
     "flow_time_grid",
     "karras_sigmas",
     "resolve_space",
@@ -61,6 +62,25 @@ FLOW_SCHEDULES = ("karras", "linear", "shifted")
 #: and on NuG2 (architecture §6.3): ``t`` is ~50% closer to the converged sample
 #: at 4 steps, the two are even at 8, and ``sigma`` is closer from 16 up.
 AUTO_T_MAX_STEPS = 8
+
+
+def few_step_warning(steps: int, space: str = "auto") -> str | None:
+    """A warning for ensemble work below 16 ODE steps, or ``None``.
+
+    Coarse solves are biased, and in opposite directions. With an *exact*
+    Gaussian denoiser (``test_few_step_solves_are_biased_in_opposite_directions``)
+    the 4-step ``t`` solve under-disperses by about 20% and the ``sigma`` solve
+    over-disperses by about 70%. Over a rollout that error compounds instead of
+    averaging out. On BBA at 4 steps, ``t`` folds 44% of frames and ``sigma``
+    0.8%, against 22% at convergence (architecture §6.3). Single draws are fine.
+    The step-size ratio behind the lag fraction is not.
+    """
+    if steps >= 16:
+        return None
+    space = resolve_space(space, steps)
+    direction = "under" if space == "t" else "over"
+    return (f"{steps} ODE steps: few-step solves are biased ({space}-space {direction}-disperses), and the "
+            "bias compounds over a rollout and skews the lag fraction. Use >= 16 steps for ensembles.")
 
 
 def resolve_space(space: str, steps: int) -> str:

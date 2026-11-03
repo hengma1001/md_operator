@@ -31,6 +31,7 @@ from md_operator.evaluation import (
     semigroup_consistency,
     steric_clashes,
 )
+from md_operator.model.flow import few_step_warning
 from md_operator.training import Trainer
 
 PDB = "/nfs/lambda_stor_01/homes/heng.ma/Research/FoldingTraj/1FME-0/1FME-0-protein/1FME-0.pdb"
@@ -121,6 +122,8 @@ def main() -> None:
         print(f"steric guidance : strength {args.guidance_strength}, {args.guidance_steps} steps")
 
     print(f"checkpoint : {args.checkpoint}")
+    if warning := few_step_warning(args.ode_steps, args.space):
+        print(f"WARNING    : {warning}")
     print(f"held out   : frames {args.val_start}.. ({source.num_frames} frames, {source.num_frames * dt / 1e6:.1f} us)")
     print(f"lags       : {[f'{v * dt / 1000:g} ns' for v in lags]}\n")
 

@@ -374,3 +374,56 @@ def test_the_default_space_is_the_resolved_one_exactly(model, system, steps, spa
     default = flow.sample(system, state, generator=torch.Generator().manual_seed(0), **kw)
     explicit = flow.sample(system, state, generator=torch.Generator().manual_seed(0), space=space, **kw)
     assert torch.equal(default, explicit)
+
+
+class _ExactGaussianDenoiser(torch.nn.Module):
+    """The ideal denoiser for ``y0 ~ N(mu, s^2)`` per coordinate.
+
+    With it the probability-flow ODE has a known answer, so any spread left in
+    the output belongs to the solver, not the network.
+    """
+
+    def __init__(self, mu: float, s: float, sigma_data: float):
+        super().__init__()
+        self.mu, self.s, self.sigma_data = mu, s, sigma_data
+        self.config = type("Cfg", (), {"self_conditioning": False})()
+
+    def forward(self, x, sig, self_cond=None, flow_t=None, return_velocity=False, **kw):
+        sig, x = sig.view(-1, 1, 1).double(), x.double()
+        y0 = self.mu + self.s**2 / (self.s**2 + sig**2) * (x - self.mu)
+        if not return_velocity:
+            return y0.float()
+        t = flow_t.view(-1, 1, 1).double()
+        return (((1 - t) * x - y0) / t).float()  # x arrives as y_t / (1 - t)
+
+
+def _solved_std(system, space, steps, s=3.0):
+    flow = FlowOperator(_ExactGaussianDenoiser(mu=0.0, s=s, sigma_data=6.0))
+    many = system.expand(1024)
+    y = flow.sample(many, torch.zeros(1024, system.num_atoms, 6), lag_ps=torch.tensor([1.0]), steps=steps,
+                    space=space, generator=torch.Generator().manual_seed(0))
+    return float(y[:, system.ref_mask[0].bool()].double().std()) / s
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("space", ["sigma", "t"])
+def test_both_solvers_reach_the_exact_gaussian_at_convergence(system, space):
+    """Agreeing with each other is not enough: both could be wrong the same way."""
+    assert abs(_solved_std(system, space, 64) - 1.0) < 0.02
+
+
+@pytest.mark.unit
+def test_few_step_solves_are_biased_in_opposite_directions(system):
+    """The 4-step bias behind the rollout over-folding, pinned with an exact denoiser.
+
+    The ``t`` solve under-disperses and the ``sigma`` solve over-disperses. If
+    either flips or the gap closes, ``few_step_warning`` and architecture §6.3 are
+    out of date.
+    """
+    from md_operator.model.flow import few_step_warning
+
+    t4, sigma4 = _solved_std(system, "t", 4), _solved_std(system, "sigma", 4)
+    assert 0.70 < t4 < 0.90, t4
+    assert 1.40 < sigma4 < 2.00, sigma4
+    assert "under" in few_step_warning(4) and "over" in few_step_warning(4, "sigma")
+    assert few_step_warning(16) is None
