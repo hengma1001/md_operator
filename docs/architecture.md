@@ -533,6 +533,37 @@ Stage 3). On every one, `t` was 47-54% closer at 4 steps, the two were even at
 8, and `sigma` was closer at 16 and 32. The gap at 16-32 steps is at most
 0.05 A.
 
+**But "closer to the converged draw" is a per-step score, and rollouts disagree
+with it.** A paired evaluation was run on the three EDM seeds with the full A/B
+endpoints (`runs/flowab_40000/solver_test/comparison_{4,8}.txt`). The
+converged model at 32 steps folds 22% of the time; MD folds 3.5%.
+
+| | `sigma` 4 | `t` 4 | `sigma` 8 | `t` 8 |
+| --- | --- | --- | --- | --- |
+| bond RMS | 0.83 A | **0.30 A** | 0.28 A | **0.25 A** |
+| mean closest contact | 0.72 A | **0.97 A** | 0.97 A | 1.00 A |
+| semigroup ratio | 1.034 | 1.027 | 1.061 | 1.047 |
+| folded fraction, 200-step rollout | 0.8% | **44%** | 15% | 31% |
+| inside MD's p1-p99 band | 97% | 85% | 95% | 91% |
+| step at 1 ns / 625 ns (MD 2.75 / 8.50 A) | 3.93 / 8.91 | 2.25 / 6.94 | 2.97 / 7.70 | 2.55 / 7.30 |
+
+The few-step `t` solver under-steps every lag, by 15-18% at 4 steps. Over a
+rollout that compounds into collapse toward the native fold. The few-step
+`sigma` solver over-steps, and that diffuses the chain outward. Each solver is
+biased in its own direction around the converged model, and the error does not
+average out over a rollout. `t` is better on chemistry, and `sigma` lands closer
+to MD's ensemble, but only because its error happens to point that way.
+
+The **lag fraction** also stops meaning conditioning at these budgets. It is a
+ratio of two step sizes, and the solver shrinks or stretches the short and long
+lags unequally. That is how `t` at 4 steps scores 99% (the converged model
+scores 83%) while every absolute step is too short. At fewer than 16 steps,
+read the absolute steps, not the ratio.
+
+So `auto` is the right default for single-step draws, and wrong for long
+rollouts that are meant to sample an ensemble. For those, use 16 steps or more,
+where the two spaces agree.
+
 What it does not do is beat the converged answer. A four-step draw still sits
 0.35-0.94 A from where the same model goes with 256 steps, which is 17-18% of
 the step being predicted. Whether that is tolerable is a question about the
