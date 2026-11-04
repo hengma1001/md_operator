@@ -114,3 +114,43 @@ at this budget, and batch 32 stays. With one seed this is a screen, not an A/B.
 * Square-root scaling passes.
 * Linear scaling is at risk of instability, because the new heads run at 10x,
   i.e. 4e-3. Gradients are clipped at 1.0 throughout, which damps all three.
+
+### Pilot results (2026-11-04)
+
+Report: `runs/batch_pilot/comparison.txt`. Each arm is paired by start against
+`flow_full_s0` (batch 32). Each arm took 33 min on two GPUs, against 116 min
+for batch 32 on one, a 3.5x speed-up. That includes validation every 250
+steps.
+
+| | batch 32 (ref, s0) | 256, lr 5e-5 | 256, lr 1.4e-4 | 256, lr 4e-4 | pass if |
+| --- | --- | --- | --- | --- | --- |
+| lag fraction | 75.5% | 68.3% | 67.6% | 68.2% | ≥ 69% |
+| bond RMS | 0.171 A | 0.483 A | 0.293 A | **0.174 A** | ≤ 0.185 A |
+| val error at 0.05σ_d | 0.283 A | 0.387 A | 0.315 A | **0.275 A** | ≤ 0.297 A |
+| mean closest contact | 1.09 A | 0.60 A | 0.88 A | 1.06 A | |
+| folded fraction (MD 3.5%) | 3.3% | 0.0% | 6.7% | 6.4% | |
+| clipped steps, 2nd half | 100% | 100% | 100% | 91% | |
+
+**Outcome: no arm passes, so batch 32 stays.**
+
+The linear-scaled arm (4e-4) passes on chemistry and validation. Its
+validation error is lower than batch 32's at every noise level. It fails only
+on the lag fraction: 68.2% against the 69% bar, a paired difference of
+−7.3 [−8.8, −6.0] pts against seed 0.
+
+**Against the prediction:**
+
+* The unscaled arm under-trains: confirmed. It fails everything, with bond RMS
+  0.48 A.
+* Square-root scaling passes: **wrong**. It is in between and fails all three.
+* Linear scaling risks instability: **wrong**. It was the most stable and the
+  best of the three.
+
+**What the lag result suggests, which this pilot cannot settle.** The lag
+fraction is 67.6-68.3% in all three arms, so it does not depend on the
+learning rate. That points at the batch itself. 5,000 optimizer updates
+instead of 40,000 seem to cost the lag conditioning (which flow_full learns
+almost only from its rare high-noise samples) in a way that a larger step does
+not buy back. But it is one seed, and the batch-32 seeds themselves span
+70.5-75.5%. Settling it would take a seeded comparison, or an intermediate
+batch (64 at lr 1e-4, say).
