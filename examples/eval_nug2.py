@@ -39,6 +39,7 @@ from md_operator.evaluation import (
     semigroup_consistency,
     steric_clashes,
 )
+from md_operator import parallel
 from md_operator.model.flow import few_step_warning
 from md_operator.training import Trainer
 
@@ -90,6 +91,8 @@ def main() -> None:
                     help="leading rollout steps discarded; the printed trace shows whether it is enough")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
+    # under torchrun: one GPU per rank, start points sharded, rank 0 prints and writes
+    device = parallel.init("cuda")
     lags = [int(v) for v in a.lags.split(",")]
 
     import mdtraj as md
@@ -109,11 +112,11 @@ def main() -> None:
         np.array(native_md.xyz[0][heavy][ca_subset.numpy()] * 10.0, dtype=np.float32)
     ).unsqueeze(0)
 
-    system = system.to("cuda")
+    system = system.to(device)
     infer_bonds(system)
     mask = system.ref_mask[0].bool()
-    model = Trainer.load_model(a.checkpoint, device="cuda")
-    sampler = Sampler(model, device="cuda", n_samples=a.samples, ode_steps=a.ode_steps,
+    model = Trainer.load_model(a.checkpoint, device=device)
+    sampler = Sampler(model, device=device, n_samples=a.samples, ode_steps=a.ode_steps,
                       space=a.space, schedule=a.schedule)
     blocks = held_out_blocks()
 
@@ -134,14 +137,23 @@ def main() -> None:
     for bi, (lo, hi) in enumerate(blocks):
         src = TrajectorySource(coords[lo:hi], system, frame_interval_ps=DT, temperature_k=TEMPERATURE)
         for lag in lags:
-            for start in _starts(src.num_frames, lag, a.starts_per_block):
-                hist, y_true = _md_reference(src, system, sampler.cfg, start, lag, "cuda")
-                md_steps[lag].append(float(torch.sqrt((y_true[0][mask] ** 2).sum(-1).mean())))
+
+            def one(start, lag=lag, src=src, bi=bi):
+                hist, y_true = _md_reference(src, system, sampler.cfg, start, lag, device)
                 drawn = sampler.draw(system, hist, lag * DT, TEMPERATURE, seed=start + bi * 10**6)
                 disp = drawn - hist[:, -1]
-                model_steps[lag].append(float(torch.sqrt((disp[:, mask] ** 2).sum(-1).mean())))
+                bond_rms = None
                 if lag == a.bond_lag:
-                    bond.append(float(_bond_deviation(system.expand(drawn.shape[0]), drawn).mean()))
+                    bond_rms = float(_bond_deviation(system.expand(drawn.shape[0]), drawn).mean())
+                return (float(torch.sqrt((y_true[0][mask] ** 2).sum(-1).mean())),
+                        float(torch.sqrt((disp[:, mask] ** 2).sum(-1).mean())), bond_rms)
+
+            starts = _starts(src.num_frames, lag, a.starts_per_block)
+            for md_step, model_step, bond_rms in parallel.map_ordered(one, starts):
+                md_steps[lag].append(md_step)
+                model_steps[lag].append(model_step)
+                if bond_rms is not None:
+                    bond.append(bond_rms)
         if a.semigroup_starts:
             sg = semigroup_consistency(
                 sampler, system, src, lag=a.semigroup_lag,
@@ -305,7 +317,7 @@ def main() -> None:
                   f" {row['md_mean_A']:>8.2f}A {row['model_mean_A']:>10.2f}A")
         coverage["per_block"] = per_block
 
-    if a.out:
+    if a.out and parallel.is_main():
         with open(a.out, "w", encoding="utf-8") as fh:
             json.dump({
                 "blocks": blocks,

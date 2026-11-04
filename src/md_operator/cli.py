@@ -110,6 +110,7 @@ def cmd_train(args: argparse.Namespace) -> int:
     """Build the dataset and model from a YAML spec and run the trainer."""
     import torch
 
+    from . import parallel
     from .config import MDOperatorConfig
     from .data.trajectory import WindowDataset
     from .model import MDPropagator, load_pretrained_denoiser
@@ -125,6 +126,8 @@ def cmd_train(args: argparse.Namespace) -> int:
         train_cfg.seed = args.seed
     if args.steps is not None:
         train_cfg.steps = args.steps
+    # under torchrun: join the group, take this rank's GPU, silence other ranks' stdout
+    train_cfg.device = parallel.init(train_cfg.device)
 
     window = spec.get("window", {})
     if "mdcath" in spec:
@@ -151,8 +154,12 @@ def cmd_train(args: argparse.Namespace) -> int:
     train_cfg.init_from = pretrained
 
     print(f"[md-operator] {model.num_parameters() / 1e6:.1f}M parameters, {len(dataset)} windows/epoch")
+    if parallel.world_size() > 1:
+        print(f"[md-operator] data parallel over {parallel.world_size()} ranks, "
+              f"{train_cfg.batch_size // parallel.world_size()} windows per rank per step")
     summary = Trainer(model, dataset, train_cfg, val_dataset=val_dataset).train()
     print(json.dumps(summary, indent=2))
+    parallel.finish()
     return 0
 
 
@@ -161,46 +168,70 @@ def cmd_rollout(args: argparse.Namespace) -> int:
     import numpy as np
     import torch
 
+    from . import parallel
     from .data.features import from_pdb
     from .model import FlowOperator
     from .rollout import rollout, seed_history
     from .training import Trainer
 
-    model = Trainer.load_model(args.checkpoint, device=args.device)
+    # Under torchrun the replicas are dealt round-robin across ranks, and each
+    # rank seeds its own generator with seed + rank. On one device that is the
+    # single-generator run, unchanged. On several, each replica is an equally
+    # valid but different draw from the one-device run.
+    device = parallel.init(args.device)
+    mine = list(range(parallel.rank(), args.replicas, parallel.world_size()))
+    model = Trainer.load_model(args.checkpoint, device=device)
     system, _ = from_pdb(args.topology)
-    system = system.to(args.device)
-    if args.replicas > 1:
-        system = system.expand(args.replicas)
+    system = system.to(device)
+    if len(mine) > 1:
+        system = system.expand(len(mine))
 
     from .model.flow import few_step_warning
 
     warning = few_step_warning(args.ode_steps, args.space)
     if warning:
         print(f"[md-operator] warning: {warning}", file=sys.stderr)
-    history = seed_history(system.reference_xyz, model.config.history_len)
-    result = rollout(
-        FlowOperator(model),
-        system,
-        history,
-        n_steps=args.steps,
-        lag_ps=args.lag_ps,
-        temperature_k=args.temperature_k,
-        steps=args.ode_steps,
-        sampler=args.sampler,
-        space=args.space,
-        generator=torch.Generator(device=args.device).manual_seed(args.seed),
-    )
-
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    np.save(out, result.frames.cpu().numpy())
-    print(f"[md-operator] wrote {tuple(result.frames.shape)} to {out}")
-    if result.bond_drift is not None:
-        print(
-            f"  bond drift  first {float(result.bond_drift[:, 0].mean()):.3f} A, "
-            f"last {float(result.bond_drift[:, -1].mean()):.3f} A"
+    shard = None
+    if mine:
+        history = seed_history(system.reference_xyz, model.config.history_len)
+        result = rollout(
+            FlowOperator(model),
+            system,
+            history,
+            n_steps=args.steps,
+            lag_ps=args.lag_ps,
+            temperature_k=args.temperature_k,
+            steps=args.ode_steps,
+            sampler=args.sampler,
+            space=args.space,
+            generator=torch.Generator(device=device).manual_seed(args.seed + parallel.rank()),
         )
-    print(f"  step displacement  mean {float(result.step_displacement.mean()):.3f} A")
+        shard = {
+            "frames": result.frames.cpu().numpy(),
+            "bond_drift": None if result.bond_drift is None else result.bond_drift.cpu().numpy(),
+            "step_displacement": result.step_displacement.cpu().numpy(),
+        }
+
+    shards = parallel.gather(shard)
+    if parallel.is_main():
+        # back into replica order: replica i is row i // world of rank i % world's shard
+        world = parallel.world_size()
+        frames = np.stack([shards[i % world]["frames"][i // world] for i in range(args.replicas)])
+        drift = (
+            None
+            if shards[0]["bond_drift"] is None
+            else np.stack([shards[i % world]["bond_drift"][i // world] for i in range(args.replicas)])
+        )
+        step_disp = np.stack([shards[i % world]["step_displacement"][i // world] for i in range(args.replicas)])
+
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        np.save(out, frames)
+        print(f"[md-operator] wrote {tuple(frames.shape)} to {out}")
+        if drift is not None:
+            print(f"  bond drift  first {float(drift[:, 0].mean()):.3f} A, last {float(drift[:, -1].mean()):.3f} A")
+        print(f"  step displacement  mean {float(step_disp.mean()):.3f} A")
+    parallel.finish()
     return 0
 
 

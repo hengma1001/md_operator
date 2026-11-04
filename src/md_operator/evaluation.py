@@ -41,6 +41,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from . import parallel
 from .frames import encode_window
 from .model import FlowOperator
 from .model.geometry import rigid_align, rmsd
@@ -242,13 +243,16 @@ def step_size_response(sampler: Sampler, system, source, *, lags, n_starts: int 
     flat_mask = system.ref_mask[0].bool()
     out = []
     for lag in lags:
-        md, model = [], []
-        for start in _starts(source.num_frames, lag, n_starts):
+
+        def one(start: int, lag: int = lag) -> tuple[float, float]:
             history, y_true = _md_reference(source, system, cfg, start, lag, sampler.device)
-            md.append(float(torch.sqrt(((y_true[0][flat_mask] ** 2).sum(-1)).mean())))
+            md = float(torch.sqrt(((y_true[0][flat_mask] ** 2).sum(-1)).mean()))
             drawn = sampler.draw(system, history, lag * source.frame_interval_ps, source.temperature_k, seed=start)
             disp = drawn - history[:, -1]
-            model.append(float(torch.sqrt(((disp[:, flat_mask] ** 2).sum(-1)).mean())))
+            return md, float(torch.sqrt(((disp[:, flat_mask] ** 2).sum(-1)).mean()))
+
+        rows = parallel.map_ordered(one, _starts(source.num_frames, lag, n_starts))
+        md, model = [r[0] for r in rows], [r[1] for r in rows]
         if md:
             out.append(
                 {
@@ -320,8 +324,8 @@ def bonded_geometry(sampler: Sampler, system, source, *, lag: int, n_starts: int
         infer_bonds(system)
     cfg = sampler.cfg
     flat_mask = system.ref_mask[0].bool()
-    md, model, isotropic = [], [], []
-    for start in _starts(source.num_frames, lag, n_starts):
+
+    def one(start: int) -> tuple[float, float, float]:
         history, _ = _md_reference(source, system, cfg, start, lag, sampler.device)
         true_next = (
             torch.from_numpy(np.array(source.coords[start + lag], dtype=np.float32))
@@ -329,15 +333,19 @@ def bonded_geometry(sampler: Sampler, system, source, *, lag: int, n_starts: int
             .to(sampler.device)
             .unsqueeze(0)
         )
-        md.append(float(_bond_deviation(system, true_next).mean()))
+        md = float(_bond_deviation(system, true_next).mean())
 
         drawn = sampler.draw(system, history, lag * source.frame_interval_ps, source.temperature_k, seed=start)
-        model.append(float(_bond_deviation(system.expand(drawn.shape[0]), drawn).mean()))
+        model = float(_bond_deviation(system.expand(drawn.shape[0]), drawn).mean())
 
-        # the control: uncorrelated displacement of the same RMS magnitude
+        # the control: uncorrelated displacement of the same RMS magnitude (off
+        # the global RNG, so it alone is not reproduced exactly across world sizes)
         step = float(torch.sqrt((((drawn - history[:, -1])[:, flat_mask] ** 2).sum(-1)).mean()))
         noise = history[:, -1] + (step / np.sqrt(3.0)) * torch.randn_like(history[:, -1])
-        isotropic.append(float(_bond_deviation(system, noise).mean()))
+        return md, model, float(_bond_deviation(system, noise).mean())
+
+    rows = parallel.map_ordered(one, _starts(source.num_frames, lag, n_starts))
+    md, model, isotropic = ([r[i] for r in rows] for i in range(3))
     return {
         "md_bond_rms_A": float(np.mean(md)),
         "model_bond_rms_A": float(np.mean(model)),
@@ -360,21 +368,25 @@ def per_atom_mobility(sampler: Sampler, system, source, *, lag: int, n_starts: i
     """
     cfg = sampler.cfg
     flat_mask = system.ref_mask[0].bool()
-    md_sq, model_sq, count = None, None, 0
-    for start in _starts(source.num_frames, lag, n_starts):
+
+    def one(start: int) -> tuple[Tensor, Tensor]:
         history, y_true = _md_reference(source, system, cfg, start, lag, sampler.device)
         drawn = sampler.draw(system, history, lag * source.frame_interval_ps, source.temperature_k, seed=start)
         disp = drawn - history[:, -1]
-        md_step = (y_true[0] ** 2).sum(-1)
-        model_step = (disp**2).sum(-1).mean(dim=0)
-        md_sq = md_step if md_sq is None else md_sq + md_step
-        model_sq = model_step if model_sq is None else model_sq + model_step
-        count += 1
+        return (y_true[0] ** 2).sum(-1).cpu(), (disp**2).sum(-1).mean(dim=0).cpu()
+
+    rows = parallel.map_ordered(one, _starts(source.num_frames, lag, n_starts))
+    count = len(rows)
     if not count:
         return {}
+    # summed in start order, so the profile does not depend on how starts were sharded
+    md_sq, model_sq = rows[0]
+    for md_step, model_step in rows[1:]:
+        md_sq, model_sq = md_sq + md_step, model_sq + model_step
 
-    md_profile = torch.sqrt(md_sq[flat_mask] / count).cpu().numpy()
-    model_profile = torch.sqrt(model_sq[flat_mask] / count).cpu().numpy()
+    cpu_mask = flat_mask.cpu()
+    md_profile = torch.sqrt(md_sq[cpu_mask] / count).numpy()
+    model_profile = torch.sqrt(model_sq[cpu_mask] / count).numpy()
     pearson = float(np.corrcoef(md_profile, model_profile)[0, 1])
     order_md = np.argsort(np.argsort(md_profile))
     order_model = np.argsort(np.argsort(model_profile))
@@ -442,13 +454,14 @@ def steric_clashes(
         d = d.masked_fill(excluded.unsqueeze(0), float("inf"))
         return d.reshape(frames.shape[0], -1).min(dim=-1).values
 
-    md_worst, model_worst = [], []
-    for start in _starts(source.num_frames, lag, n_starts):
+    def one(start: int) -> tuple[Tensor, Tensor]:
         history, _ = _md_reference(source, system, sampler.cfg, start, lag, device)
         nxt = torch.from_numpy(np.array(source.coords[start + lag], dtype=np.float32)).to(device).unsqueeze(0)
-        md_worst.append(_worst(nxt).cpu())
         drawn = sampler.draw(system, history, lag * source.frame_interval_ps, source.temperature_k, seed=start)
-        model_worst.append(_worst(drawn).cpu())
+        return _worst(nxt).cpu(), _worst(drawn).cpu()
+
+    rows = parallel.map_ordered(one, _starts(source.num_frames, lag, n_starts))
+    md_worst, model_worst = [r[0] for r in rows], [r[1] for r in rows]
     md_w = torch.cat(md_worst).numpy()
     model_w = torch.cat(model_worst).numpy()
     return {
@@ -829,11 +842,10 @@ def semigroup_consistency(
     if not starts:
         raise ValueError(f"no usable starts for lag {long} in a {source.num_frames}-frame source")
 
-    direct, composed = [], []
-    for start in starts:
+    def one(start: int) -> tuple[np.ndarray, np.ndarray]:
         h_long, _ = _md_reference(source, system, cfg, start, long, sampler.device)
         drawn = sampler.draw(system, h_long, long * dt, temp, seed=seed + start)
-        direct.append(_rms(drawn - h_long[:, -1]))
+        direct = _rms(drawn - h_long[:, -1])
 
         # two chained steps of `short`, each sample carrying its own chain
         h_short, _ = _md_reference(source, system, cfg, start, short, sampler.device)
@@ -854,10 +866,11 @@ def semigroup_consistency(
             schedule=sampler.schedule,
             generator=torch.Generator(device=sampler.device).manual_seed(seed + start + 1),
         )
-        composed.append(_rms(result.frames[:, -1] - hist[:, -1]))
+        return direct, _rms(result.frames[:, -1] - hist[:, -1])
 
-    direct = np.concatenate(direct)
-    composed = np.concatenate(composed)
+    rows = parallel.map_ordered(one, starts)
+    direct = np.concatenate([r[0] for r in rows])
+    composed = np.concatenate([r[1] for r in rows])
 
     # MD's own displacement over the same 2a; cheap, so take far more starts
     md_vals = []

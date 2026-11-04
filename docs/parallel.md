@@ -1,0 +1,67 @@
+# Multi-GPU training and inference
+
+One process per GPU, launched with `torchrun`. Without `torchrun` everything
+runs as before on one device. The code is in `md_operator.parallel`.
+
+```
+# training: data parallel; batch_size in the YAML is the GLOBAL batch
+torchrun --standalone --nproc-per-node 4 .venv/bin/md-operator train cfg.yaml --from-scratch
+
+# evaluation: start points are sharded across ranks; rank 0 prints and writes
+torchrun --standalone --nproc-per-node 4 examples/eval_bba.py ckpt.pt --out eval.json
+torchrun --standalone --nproc-per-node 4 examples/eval_nug2.py ckpt.pt --out eval.json
+
+# rollout: replicas are dealt across ranks and gathered back in replica order
+torchrun --standalone --nproc-per-node 4 .venv/bin/md-operator rollout ckpt.pt --topology x.pdb --replicas 64
+```
+
+Choose GPUs with `CUDA_VISIBLE_DEVICES`. To run two jobs at once, give the
+second one a different `--master-port`.
+
+## What is and is not the same as one GPU
+
+| | under `torchrun` |
+| --- | --- |
+| training | Same optimization problem: global batch, steps, epochs and learning-rate schedule are all unchanged. Each rank draws its own noise, so the run is a different seed, not a bit-identical replay. Validation and checkpoints run on rank 0 alone, so they are exactly the single-GPU computation. |
+| evaluation (per-start endpoints) | **Identical numbers.** Every draw is seeded by its start, and `map_ordered` reassembles results in start order. `tests/test_parallel.py` checks this exactly. The isotropic bond control draws off the global RNG and is the one exception. |
+| evaluation (rollout endpoints) | `conformational_coverage` and `rollout_stability` run one batch of replicas off one generator, so they are not sharded. Every rank computes them, so they take as long as on one GPU. |
+| rollout CLI | Each rank seeds `seed + rank`. With one GPU that is the old behavior; with several, the replicas are different (equally valid) draws. |
+
+The semigroup training penalty (`loss.semigroup_weight > 0`) is rejected under
+DDP. It runs several differentiated forwards per backward, which DDP's reducer
+does not support.
+
+## Throughput: data parallelism needs a real per-GPU batch
+
+Measured on BBA (`train_bba_1fme_flow_full.yaml`, 132M parameters, bf16) on
+this node's H100 NVLs, in steady state:
+
+| global batch | 1 GPU | 4 GPUs (DDP) |
+| --- | --- | --- |
+| 32 | 133 ms/step, 241 windows/s | 121 ms/step, 264 windows/s |
+| 64 | 137 ms/step, 466 windows/s | (2 GPUs) 128 ms/step, 501 windows/s |
+| 128 | 193 ms/step, 663 windows/s | 128 ms/step, 1000 windows/s |
+| 256 | 352 ms/step, 728 windows/s | 154 ms/step, 1662 windows/s |
+
+At the configs' batch of 32 the model is **launch-bound**. One GPU takes
+102 ms at batch 8 and 133 ms at batch 32, so splitting 32 four ways saves almost
+nothing, and the gradient all-reduce adds back about 20 ms per step. NVLink
+here only joins pairs (0-1, 2-3, 4-5, 6-7), so a 4-GPU group crosses sockets.
+
+So DDP buys wall-clock time only at a larger global batch. That changes the
+optimization: fewer steps per epoch, and the learning rate probably needs
+retuning. It is a training decision, not a free speed-up. Also note that one
+GPU at batch 64 is nearly twice the throughput of batch 32, with no
+parallelism at all.
+
+## Evaluation speed and agreement
+
+`eval_bba.py` on `runs/flowab_40000/edm_s1` with `--lag-starts 48
+--bond-starts 16 --clash-starts 16 --mobility-starts 24` took 625 s on one GPU
+and 387 s on four (1.6x). The remainder is mostly the coverage and rollout
+endpoints, which every rank runs whole.
+
+Of the 85 numeric fields in the two `eval.json` files, 57 are bit-identical.
+Every other field but one agrees to 5e-4 A or better, which is the
+nondeterminism of a GPU rerun. The exception is `isotropic_bond_rms_A`, the
+global-RNG control noted above.

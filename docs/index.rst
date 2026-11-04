@@ -14,6 +14,7 @@ of ESMFold2's pretrained all-atom diffusion denoiser.
    scope_and_limits
    sampling_efficiency
    flow_ab_protocol
+   parallel
    modules
    developer
    devcontainer

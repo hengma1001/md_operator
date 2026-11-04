@@ -31,6 +31,7 @@ from md_operator.evaluation import (
     semigroup_consistency,
     steric_clashes,
 )
+from md_operator import parallel
 from md_operator.model.flow import few_step_warning
 from md_operator.training import Trainer
 
@@ -88,6 +89,8 @@ def main() -> None:
     )
     parser.add_argument("--guidance-steps", type=int, default=6)
     args = parser.parse_args()
+    # under torchrun: one GPU per rank, start points sharded, rank 0 prints and writes
+    args.device = parallel.init(args.device)
 
     lags = [int(v) for v in args.lags.split(",")]
     dt = 200.0
@@ -303,7 +306,7 @@ def main() -> None:
             "\n  the objective. Only these sample-level metrics are."
         )
 
-    if args.out:
+    if args.out and parallel.is_main():
         # Several metrics now return their raw per-sample arrays so that a caller
         # can pool or bootstrap them. json does not know what an ndarray is, so
         # coerce on the way out rather than at each call site.

@@ -1,9 +1,9 @@
-"""A single-process trainer for the MD operator.
+"""The trainer for the MD operator.
 
 Deliberately small: an optimizer, a cosine schedule, an EMA, gradient clipping,
-checkpoints and a validation pass. Anything bigger (DDP, sharding, schedulers
-with opinions) belongs in the caller's launcher, not in the library -- the model
-and the loss are the parts worth being opinionated about.
+checkpoints and a validation pass. Under ``torchrun`` it is data parallel (see
+:mod:`md_operator.parallel`). ``batch_size`` stays the global batch, so the run
+is the same optimization problem at any world size, only faster.
 
 Two details that are not boilerplate:
 
@@ -26,8 +26,10 @@ from pathlib import Path
 
 import torch
 from torch import nn
-from torch.utils.data import DataLoader
+from torch.nn.parallel import DistributedDataParallel
+from torch.utils.data import DataLoader, DistributedSampler
 
+from .. import parallel
 from ..config import MDOperatorConfig
 from ..data.trajectory import WindowDataset, collate_windows
 from ..model.propagator import MDPropagator, rekey_legacy_spectral
@@ -100,6 +102,16 @@ class EMA:
             own[k].copy_(v.to(own[k].dtype))
 
 
+def _mean_over_ranks(values: dict[str, float]) -> dict[str, float]:
+    """Average logged metrics over ranks, so a log line describes the global batch."""
+    if parallel.world_size() == 1:
+        return values
+    parts: list = [None] * parallel.world_size()
+    torch.distributed.all_gather_object(parts, values)
+    keys = set().union(*parts)
+    return {k: sum(p[k] for p in parts if k in p) / sum(1 for p in parts if k in p) for k in keys}
+
+
 def _cosine_lr(step: int, cfg: TrainConfig) -> float:
     if step < cfg.warmup_steps:
         return (step + 1) / max(1, cfg.warmup_steps)
@@ -119,6 +131,19 @@ class Trainer:
     ) -> None:
         self.cfg = config or TrainConfig()
         self.model = model.to(self.cfg.device)
+        self.world = parallel.world_size()
+        if self.cfg.batch_size % self.world:
+            raise ValueError(f"batch_size {self.cfg.batch_size} is the global batch and must divide by "
+                             f"the world size {self.world}")
+        if self.world > 1 and self.cfg.loss.semigroup_weight > 0:
+            # several differentiated forwards per backward, which DDP's reducer rejects
+            raise NotImplementedError("the semigroup penalty is not supported under DDP; train it on one GPU")
+        # The training forward goes through DDP so gradients are averaged across
+        # ranks. Validation, the EMA and checkpoints use the bare module.
+        self.net = self.model
+        if self.world > 1:
+            dev = torch.device(self.cfg.device)
+            self.net = DistributedDataParallel(self.model, device_ids=[dev.index] if dev.type == "cuda" else None)
         self.train_dataset = train_dataset
         self.val_dataset = val_dataset
         self.loss_fn = OperatorFlowLoss(model.config, self.cfg.loss)
@@ -145,12 +170,17 @@ class Trainer:
         self.history: list[dict] = []
 
     # ------------------------------------------------------------- plumbing --
-    def _loader(self, dataset: WindowDataset, shuffle: bool) -> DataLoader:
+    def _loader(self, dataset: WindowDataset, shuffle: bool, distributed: bool = False) -> DataLoader:
+        """``distributed`` gives each rank its own slice, at ``batch_size / world`` per rank."""
         sources = dataset.sources
+        sampler = None
+        if distributed and self.world > 1:
+            sampler = DistributedSampler(dataset, shuffle=shuffle, seed=self.cfg.seed, drop_last=True)
         return DataLoader(
             dataset,
-            batch_size=self.cfg.batch_size,
-            shuffle=shuffle,
+            batch_size=self.cfg.batch_size // (self.world if sampler is not None else 1),
+            shuffle=shuffle and sampler is None,
+            sampler=sampler,
             num_workers=self.cfg.num_workers,
             drop_last=True,
             collate_fn=lambda b: collate_windows(b, sources),
@@ -204,13 +234,19 @@ class Trainer:
     # ---------------------------------------------------------------- train --
     def train(self) -> dict:
         """Run the training loop to ``cfg.steps``, checkpointing as it goes."""
-        torch.manual_seed(self.cfg.seed)
-        loader = self._loader(self.train_dataset, shuffle=True)
+        # Each rank draws its own noise; with one seed they would all noise their
+        # different windows identically. Rank 0 keeps the single-GPU seed.
+        torch.manual_seed(self.cfg.seed + parallel.rank())
+        loader = self._loader(self.train_dataset, shuffle=True, distributed=True)
         self.model.train()
         started = time.time()
         running: dict[str, float] = {}
+        epoch = 0
 
         while self.step < self.cfg.steps:
+            if isinstance(loader.sampler, DistributedSampler):
+                loader.sampler.set_epoch(epoch)
+            epoch += 1
             for batch in loader:
                 if self.step >= self.cfg.steps:
                     break
@@ -222,7 +258,7 @@ class Trainer:
 
                 self.loss_fn.step = self.step
                 with self._autocast():
-                    loss, metrics = self.loss_fn(self.model, batch)
+                    loss, metrics = self.loss_fn(self.net, batch)
                 self.optimizer.zero_grad(set_to_none=True)
                 self._scaler.scale(loss).backward()
                 self._scaler.unscale_(self.optimizer)
@@ -242,6 +278,7 @@ class Trainer:
                 self.step += 1
 
                 if self.step % self.cfg.log_every == 0:
+                    running = _mean_over_ranks(running)
                     row = {k: v / self.cfg.log_every for k, v in running.items()}
                     row.update(step=self.step, elapsed_s=round(time.time() - started, 1))
                     self.history.append(row)
@@ -253,17 +290,23 @@ class Trainer:
                     )
                     running = {}
 
+                # Validation and checkpoints run on rank 0 alone, so they are the
+                # single-GPU numbers exactly; the other ranks wait for it.
                 if self.val_dataset is not None and self.step % self.cfg.val_every == 0:
-                    val = self.validate()
-                    print(f"[{self.step:>7}] val {val}", flush=True)
-                    self.history.append({"step": self.step, **{f"val_{k}": v for k, v in val.items()}})
+                    if parallel.is_main():
+                        val = self.validate()
+                        print(f"[{self.step:>7}] val {val}", flush=True)
+                        self.history.append({"step": self.step, **{f"val_{k}": v for k, v in val.items()}})
+                    parallel.barrier()
 
-                if self.step % self.cfg.ckpt_every == 0:
+                if self.step % self.cfg.ckpt_every == 0 and parallel.is_main():
                     self.save(self.out_dir / f"step_{self.step:08d}.pt")
 
-        self.save(self.out_dir / "final.pt")
-        (self.out_dir / "history.json").write_text(json.dumps(self.history, indent=2))
-        return {"steps": self.step, "elapsed_s": time.time() - started}
+        if parallel.is_main():
+            self.save(self.out_dir / "final.pt")
+            (self.out_dir / "history.json").write_text(json.dumps(self.history, indent=2))
+        parallel.barrier()
+        return {"steps": self.step, "elapsed_s": time.time() - started, "world_size": self.world}
 
     def _assert_all_parameters_train(self) -> None:
         """Fail loudly at step 0 if any parameter is not in the autograd graph.
