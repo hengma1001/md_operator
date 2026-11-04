@@ -65,3 +65,52 @@ Of the 85 numeric fields in the two `eval.json` files, 57 are bit-identical.
 Every other field but one agrees to 5e-4 A or better, which is the
 nondeterminism of a GPU rerun. The exception is `isotropic_bond_rms_A`, the
 global-RNG control noted above.
+
+## Large-batch pilot (pre-registered 2026-11-04, before it ran)
+
+**Question.** Can the flow_full recipe train at global batch 256 on multiple
+GPUs instead of 32, at the same number of windows seen, without getting worse?
+If so, 5 epochs drop from about 7.5 h to about 1 h.
+
+**Reference.** `runs/flowab_40000/flow_full_s{0,1,2}`: batch 32, 40k steps,
+1.28M windows (1.28 epochs), lr 5e-5. Across the three seeds:
+
+* lag fraction 70.5-75.5%
+* bond RMS 0.171-0.179 A
+* folded fraction 3-10%
+* seed 0's validation error at 0.05σ_d is 0.283 A
+
+**Arms.** All are seed 0 and from scratch, at batch 256 for 5,000 steps (the
+same 1.28M windows), with DDP on an NVLink pair at 128 windows per GPU. Only the
+learning rate differs:
+
+| arm | lr | rule |
+| --- | --- | --- |
+| `b256_lr5e-5` | 5e-5 | unchanged: 8x fewer updates at the same rate |
+| `b256_lr1.4e-4` | 1.41e-4 | square-root scaling, sqrt(8) |
+| `b256_lr4e-4` | 4e-4 | linear scaling, 8x |
+
+Warmup is 150 steps (3% of the run). Validation runs every 250 steps (every
+64k windows, as at batch 32).
+
+**Pass**, judged against the batch-32 seed range plus the per-seed CI half-width
+(about 1.5 pts on lag):
+
+* lag fraction ≥ 69%
+* bond RMS ≤ 0.185 A
+* validation error at 0.05σ_d ≤ 0.297 A (+5%)
+
+Evaluation is `eval_bba.py` with the A/B settings, so the numbers are paired
+with the reference by start.
+
+**Decision.** If an arm passes, the best-passing lr becomes the large-batch
+setting, and 5-epoch runs use it. If none passes, large batch is not a free swap
+at this budget, and batch 32 stays. With one seed this is a screen, not an A/B.
+
+**Prediction.**
+
+* The unscaled arm under-trains (8x fewer optimizer steps) and fails on bond
+  RMS.
+* Square-root scaling passes.
+* Linear scaling is at risk of instability, because the new heads run at 10x,
+  i.e. 4e-3. Gradients are clipped at 1.0 throughout, which damps all three.
