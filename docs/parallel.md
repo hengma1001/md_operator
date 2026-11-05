@@ -190,3 +190,52 @@ passes on three seeds. If neither passes, batch 32 stays.
   every seed.
 * `b64_lr1e-4` lands about halfway: around 71% lag, passing all three bars,
   with a paired lag difference of about −2 pts whose interval may include 0.
+
+### Follow-up results (2026-11-05)
+
+Report: `runs/batch_pilot/comparison_followup.txt`. Each arm is paired by seed
+and start against `flow_full_s{0,1,2}`. Training times are per run:
+
+| | batch 32 (ref) | b256, lr 4e-4 | b64, lr 1e-4 | pass if |
+| --- | --- | --- | --- | --- |
+| lag fraction, per seed | 75.5 / 70.5 / 74.4% | 68.2 / 71.8 / 75.5% | 72.5 / 72.2 / 69.5% | |
+| lag fraction, mean | 73.5% | **71.8%** | **71.4%** | ≥ 69% |
+| paired lag diff (t over seeds) | | −1.6 [−13.9, +10.6] pts | −2.0 [−10.4, +6.3] pts | |
+| bond RMS, mean | 0.175 A | **0.180 A** | **0.161 A** | ≤ 0.185 A |
+| val error at 0.05σ_d | 0.283 A | **0.275 A** | **0.277 A** | ≤ 0.297 A |
+| folded fraction (MD 3.5%) | 6.8% | 11.6% | 7.7% | |
+| training time | 116 min, 1 GPU | 32 min, 2 GPUs | 51 min, 1 GPU | |
+
+**Outcome: both arms pass on the 3-seed mean.** By the pre-registered
+decision, `b64_lr1e-4` becomes the recommended single-GPU setting, at 2.3x
+faster. `b256_lr4e-4` is adopted as the fast multi-GPU setting, at 3.6x on
+two GPUs.
+
+* **The seed-0 lag deficit was seed luck.** Seeds 1 and 2 at batch 256 are
+  +1.3 and +1.1 pts above their batch-32 partners. The pilot's "the batch
+  costs lag" reading does not hold up.
+* **Batch 64 is the cleaner of the two.**
+  * Its bonds are better on every seed: −0.014 [−0.017, −0.011] A, which
+    excludes 0.
+  * Its folded fraction is unchanged.
+* **Batch 256 has two soft spots, neither significant over seeds.**
+  * Seed 2's bond RMS (0.193 A) is over the bar on its own.
+  * Its folded fraction is higher on 3/3 seeds (+4.8 pts pooled; the
+    t interval includes 0).
+* **Validation error is lower than batch 32's** at every noise level, on 3/3
+  seeds, for both arms.
+* **Passing is not equivalence.** The seed-level lag intervals are about
+  ±10 pts wide, because batch 32's own seeds span 5 pts. A lag cost of a few
+  points can't be ruled out.
+
+**Against the prediction:**
+
+* `b256_lr4e-4` deficit real, at about −5 pts: **wrong**. It is −1.6 pts, and
+  the interval includes 0.
+* `b64_lr1e-4` around 71% and passing, about −2 pts, interval may include 0:
+  right on all three.
+
+The example configs are unchanged (batch 32), so new runs stay comparable to
+the existing A/B. To use the faster setting, copy
+`runs/batch_pilot/b64_lr1e-4.yaml` (batch 64, lr 1e-4, warmup 300, steps 2x
+fewer than batch 32 for the same windows).
