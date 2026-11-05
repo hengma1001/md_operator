@@ -399,3 +399,38 @@ just learn the lag axis slowly.
   seed 0's −6.4 pt gap to EDM.
 * Bond RMS stays at or below 0.171 A.
 * The folded fraction stays within flow_full's 3-10% range.
+
+### flow_full at 5 epochs: results (2026-11-05)
+
+Report: `runs/bba_1fme_flowfull_5ep/comparison.txt`, paired by start against
+seed 0 of each 40k arm. The intervals are per-start bootstraps from a single
+seed, so they cover start-to-start noise, not seed-to-seed noise:
+
+| | flow_full 40k | EDM 40k | flow_full 5 ep | 5 ep − flow_full 40k |
+| --- | --- | --- | --- | --- |
+| lag fraction | 75.5% | 81.9% | 77.3% | +1.8 [+0.6, +3.0] pts |
+| bond RMS | 0.171 A | 0.219 A | **0.108 A** | −0.063 [−0.064, −0.062] A |
+| mean closest contact | 1.09 A | 1.03 A | **1.60 A** | +0.51 [+0.47, +0.55] A |
+| semigroup ratio | 1.085 | 1.049 | 1.050 | −0.035 [−0.053, −0.019] |
+| folded fraction (MD 3.5%) | 3.3% | 18.1% | **26.9%** | +23.7 pts (interval too narrow) |
+| inside MD band | 98.5% | 94.5% | 93.3% | −5.3 [−6.8, −3.7] pts |
+| val error at 0.05σ_d | 0.283 A | 0.306 A | 0.252 A | −0.031 A |
+
+**Against the prediction:**
+
+* Lag fraction to about 79%: **partly**. It rose 1.8 pts, closing 28% of the
+  gap to EDM rather than half. At 3.9x the training, the lag deficit mostly
+  persists, so slow learning is not the whole explanation.
+* Bond RMS at or below 0.171 A: right, and by far more than predicted
+  (0.108 A).
+* Folded fraction stays at 3-10%: **wrong**. At 26.9% the rollouts now
+  over-fold, beyond EDM's 18%, against an MD baseline of 3.5%.
+
+**Reading.** Longer training improves the local, per-step quantities a lot:
+bonds, contacts, semigroup consistency, and validation error at every noise
+level. But the long-rollout distribution drifts toward the folded state. One
+seed and 8 replicas can't separate a real shift from rollout correlation
+(seed 1 at 40k was already 10%). Still, the contrast between flow_full's 40k
+seeds (3-10%) and the 5-epoch run (27%) is large. A per-checkpoint coverage
+curve on this run would show whether the folded fraction rises steadily with
+training.
