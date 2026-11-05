@@ -154,3 +154,39 @@ almost only from its rare high-noise samples) in a way that a larger step does
 not buy back. But it is one seed, and the batch-32 seeds themselves span
 70.5-75.5%. Settling it would take a seeded comparison, or an intermediate
 batch (64 at lr 1e-4, say).
+
+## Follow-up: seeds, and batch 64 (pre-registered 2026-11-05, before it ran)
+
+**Questions.**
+
+1. Is the lag deficit of `b256_lr4e-4` real, or one seed's luck? Add seeds 1
+   and 2 (2 GPUs each, as before).
+2. Does an intermediate batch keep the lag response? `b64_lr1e-4`: batch 64,
+   lr 1e-4 (linear scaling, 2x), 20,000 steps (the same 1.28M windows), warmup
+   300, validation every 1,000 steps (64k windows). One GPU per run, no DDP,
+   seeds 0, 1 and 2.
+
+**Reference.** `flow_full_s{0,1,2}` (batch 32): lag fraction 75.5 / 70.5 /
+74.4% (mean 73.5%), bond RMS mean 0.175 A, validation error at 0.05σ_d
+0.283 A (all three seeds within 0.001 A).
+
+**Pass**, on the 3-seed mean, with the same bars as the pilot:
+
+* lag fraction ≥ 69%
+* bond RMS ≤ 0.185 A
+* validation error at 0.05σ_d ≤ 0.297 A
+
+For question 1, the deficit counts as real if the t-over-seeds interval on
+the paired lag difference (`compare_arms.py`, paired by seed) excludes 0.
+
+**Decision.** If `b64_lr1e-4` passes, it becomes the recommended single-GPU
+setting: about 2x faster, no DDP needed. `b256_lr4e-4` is adopted only if it
+passes on three seeds. If neither passes, batch 32 stays.
+
+**Prediction.**
+
+* `b256_lr4e-4` seeds 1 and 2 land at 66-70% lag, and the deficit is real
+  (about −5 pts over seeds, interval excludes 0). Bonds and validation pass on
+  every seed.
+* `b64_lr1e-4` lands about halfway: around 71% lag, passing all three bars,
+  with a paired lag difference of about −2 pts whose interval may include 0.
