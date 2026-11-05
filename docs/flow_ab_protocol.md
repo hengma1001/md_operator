@@ -381,3 +381,21 @@ RMSD to the converged sample, in Å (bootstrap 95% CIs are within about ±10%):
 
 **Practical reading:** use t/karras for rollouts at 4 steps, and σ/karras at 16
 steps or more. At 8 steps either is fine. This holds for every objective tried.
+
+### flow_full at 5 epochs (prediction written before evaluation, 2026-11-05)
+
+`runs/bba_1fme_flowfull_5ep` uses the flow_full recipe at seed 0, batch 32,
+155,938 steps. That is 5 epochs, or 3.9x the A/B's 40k steps. It is evaluated
+with the A/B settings and paired by start against `flow_full_s0` and
+`edm_s0`. It is one seed, so this is descriptive, not an A/B.
+
+**Question.** Does flow_full's lag deficit against EDM (−9.6 pts over seeds)
+close with more training? flow_full sees few high-noise samples, so it may
+just learn the lag axis slowly.
+
+**Prediction.**
+
+* The lag fraction rises from 75.5% to about 79%, which closes about half of
+  seed 0's −6.4 pt gap to EDM.
+* Bond RMS stays at or below 0.171 A.
+* The folded fraction stays within flow_full's 3-10% range.
