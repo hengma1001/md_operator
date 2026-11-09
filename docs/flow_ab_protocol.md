@@ -434,3 +434,31 @@ seed and 8 replicas can't separate a real shift from rollout correlation
 seeds (3-10%) and the 5-epoch run (27%) is large. A per-checkpoint coverage
 curve on this run would show whether the folded fraction rises steadily with
 training.
+
+### Folded fraction along the 5-epoch run (prediction written before it ran, 2026-11-09)
+
+**Question.** Does the over-folding grow steadily with training, or does it
+appear late, in the low-learning-rate tail of the cosine schedule?
+
+**Method.** `examples/coverage_curve.py` runs only the coverage section of
+`eval_bba.py`, with its defaults: 200 steps of 5 ns, 50 steps of burn-in, 32
+ODE steps. It is run on the EMA weights at:
+
+* steps 20k, 40k, 60k, 80k, 100k, 120k and 140k;
+* `final.pt` (155,938);
+* `flow_full_s0` from the 40k A/B, as the reference.
+
+Each checkpoint gets 3 seeds of 8 replicas. The interval is a bootstrap over
+the 24 replicas, because frames within a rollout are correlated. Seed 0
+reproduces `eval_bba.py`, so the final checkpoint should give 26.9% and the
+reference 3.3% at seed 0.
+
+**Caveat.** A mid-run checkpoint is not a model trained to that length. Its
+learning rate has not annealed, so the curve shows the trajectory of one run,
+not a step-count sweep.
+
+**Prediction.**
+
+* The folded fraction rises roughly steadily with training: under 10% at 40k,
+  and 15-30% at the end (3-seed mean).
+* The reference stays under 10%.
