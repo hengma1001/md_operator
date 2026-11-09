@@ -462,3 +462,44 @@ not a step-count sweep.
 * The folded fraction rises roughly steadily with training: under 10% at 40k,
   and 15-30% at the end (3-seed mean).
 * The reference stays under 10%.
+
+### Folded fraction along the 5-epoch run: results (2026-11-09)
+
+Report: `runs/bba_1fme_flowfull_5ep/coverage_curve.json`, from
+`logs/training/flowfull_5ep/coverage_curve.log`. Seed 0 reproduces
+`eval_bba.py` exactly: 26.9% for the final checkpoint and 3.3% for the
+reference. MD is 3.5%.
+
+| checkpoint | folded (24 replicas) | 95% CI | per seed (0 / 1 / 2) | inside MD band |
+| --- | --- | --- | --- | --- |
+| 20k | 3.5% | [1.8, 5.5] | 4 / 4 / 3 | 98.7% |
+| 40k | 7.4% | [4.3, 10.8] | 8 / 8 / 7 | 95.8% |
+| 60k | 9.5% | [6.1, 13.2] | 11 / 7 / 11 | 98.0% |
+| 80k | 13.5% | [8.8, 18.3] | 19 / 8 / 14 | 95.1% |
+| 100k | 19.3% | [14.4, 24.4] | 22 / 15 / 22 | 93.6% |
+| 120k | 18.9% | [13.7, 24.3] | 22 / 12 / 23 | 93.8% |
+| 140k | 21.1% | [15.4, 26.8] | 27 / 16 / 21 | 93.7% |
+| final (156k) | 20.4% | [14.8, 25.9] | 27 / 15 / 19 | 94.9% |
+| `flow_full_s0`, 40k A/B run (reference) | 4.7% | [2.0, 7.8] | 3 / 4 / 6 | 98.1% |
+
+**Against the prediction:**
+
+* A steady rise: **mostly right**. The folded fraction climbs from 3.5% to
+  19% over the first 100k steps, then plateaus at about 20%, through the
+  annealed tail. It is not a late, low-learning-rate effect.
+* Under 10% at 40k: right (7.4%).
+* 15-30% at the end: right (20.4%).
+* The reference stays under 10%: right (4.7%).
+
+**Reading.**
+
+* The over-folding is real and builds up with training. At 20k steps the
+  model matches MD (3.5%). From 80k on, every checkpoint is clearly above it.
+* Seed 0's 26.9% from the earlier evaluation was the high end. The 3-seed
+  value is 20%.
+* At 40k, the mid-run checkpoint (7.4%) folds more than the fully annealed 40k
+  run (4.7%), though their intervals overlap.
+* So far, the training length that is best for rollouts is not the one that
+  is best for chemistry. Bonds and validation error keep improving to the
+  end, while the folded fraction degrades after about 40k steps. This is one
+  run of one recipe, though.
