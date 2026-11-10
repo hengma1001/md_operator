@@ -23,9 +23,25 @@ from md_operator.data.trajectory import TrajectorySource
 from md_operator.evaluation import Sampler, conformational_coverage
 from md_operator.training import Trainer
 
-from eval_bba import FOLDED_THRESHOLD_A, NATIVE_PDB, PDB, TRAJ, VAL_START
+import eval_bba
 
 N_REPLICAS = 8
+FOLDED_THRESHOLD_A = 2.5
+
+#: topology, native, trajectory, first held-out frame, temperature
+SYSTEMS = {
+    "bba": (eval_bba.PDB, eval_bba.NATIVE_PDB, eval_bba.TRAJ, eval_bba.VAL_START, 325.0),
+    # The DCD's structure file is the unfolded start (2% of frames within 2.5 A
+    # of it); this native is the one the Chignolin evaluations have used, and
+    # puts the held-out tail at 81.7% folded and the whole trajectory at 78.3%.
+    "cln025": (
+        "/homes/heng.ma/Research/FoldingTraj/CLN025/CLN025-0-protein/CLN0.pdb",
+        "data/natives/CLN025_native.pdb",
+        "data/CLN025_heavy.npy",
+        481_000,
+        340.0,
+    ),
+}
 
 
 def replica_ci(per_replica: np.ndarray, n_boot: int = 10_000, seed: int = 0) -> tuple[float, float]:
@@ -37,6 +53,7 @@ def replica_ci(per_replica: np.ndarray, n_boot: int = 10_000, seed: int = 0) -> 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("checkpoints", nargs="+")
+    parser.add_argument("--system", default="bba", choices=sorted(SYSTEMS))
     parser.add_argument("--seeds", default="0,1,2")
     parser.add_argument("--ode-steps", type=int, default=32)
     parser.add_argument("--rollout-lag", type=int, default=25, help="frames; 25 = 5 ns")
@@ -50,16 +67,18 @@ def main() -> None:
 
     import mdtraj as md
 
-    system, _ = from_pdb(PDB)
-    coords = np.load(TRAJ, mmap_mode="r")[VAL_START:]
-    source = TrajectorySource(coords, system, frame_interval_ps=200.0, temperature_k=325.0, name="1FME-0_val")
+    pdb, native_pdb, traj, val_start, temperature = SYSTEMS[args.system]
+    system, _ = from_pdb(pdb)
+    coords = np.load(traj, mmap_mode="r")[val_start:]
+    source = TrajectorySource(coords, system, frame_interval_ps=200.0, temperature_k=temperature,
+                              name=f"{args.system}_val")
     system = system.to(args.device)
-    topology = md.load(PDB).topology
+    topology = md.load(pdb).topology
     ca_global = set(topology.select("name CA").tolist())
     ca_subset = torch.tensor(
         [i for i, a in enumerate(topology.select("not element H")) if int(a) in ca_global], dtype=torch.long
     )
-    native_md = md.load(NATIVE_PDB)
+    native_md = md.load(native_pdb)
     native = torch.from_numpy(
         np.array(native_md.atom_slice(native_md.topology.select("name CA")).xyz[0] * 10.0, dtype=np.float32)
     ).unsqueeze(0)

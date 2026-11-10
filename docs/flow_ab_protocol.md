@@ -503,3 +503,40 @@ reference. MD is 3.5%.
   is best for chemistry. Bonds and validation error keep improving to the
   end, while the folded fraction degrades after about 40k steps. This is one
   run of one recipe, though.
+
+### Does long training over-fold on Chignolin too? (pre-registered 2026-11-10, before it ran)
+
+**Question.** BBA's long flow_full run over-folds more as training goes on:
+3.5% folded at 20k steps, about 20% from 100k on, against 3.5% in MD. Is that
+specific to BBA, which is marginally stable? And is it specific to the
+flow_full recipe? EDM at 40k already over-folded on BBA (18-25%).
+
+**Arms.** Both are Chignolin, seed 0, from scratch, batch 32, lr 5e-5, 160,000
+steps (10.6 epochs over 481k training frames), with checkpoints every 20k:
+
+* `examples/train_cln025_flow_full_long.yaml` (flow_full)
+* `examples/train_cln025_long.yaml` (EDM, the control)
+
+They differ only in the three loss keys that separate the two recipes on BBA.
+Neither can be compared directly with `runs/cln025`, which was warm-started
+from a checkpoint that no longer exists.
+
+**Measurement.** `examples/coverage_curve.py --system cln025` at every
+checkpoint, with 3 seeds × 8 replicas, 200 rollout steps of 5 ns, and 50 steps
+of burn-in. Folded means CA-RMSD < 2.5 A to `data/natives/CLN025_native.pdb`.
+The MD reference is the whole trajectory: **78.3% [71.5, 84.7]**, from a
+40-block bootstrap, with blocks ranging over 28-100%. The held-out tail is
+81.7%. (The DCD's own `CLN0.pdb` is the unfolded start structure, at 2%, and
+must not be used as the native.)
+
+**Reading rule.** An arm over-folds if its replica interval lies wholly above
+84.7%, the top of MD's interval. Chignolin starts near the ceiling, so a shift
+the size of BBA's is compared on the log-odds scale. BBA's 3.5% → 20% is
++1.9 in log-odds. At Chignolin's 78% that would be about 96%.
+
+**Prediction.**
+
+* flow_full starts near MD (under 85% at 20k) and rises with training to
+  90-96% at the end, so it over-folds by the rule.
+* The EDM control also ends above MD's interval, and within 5 pts of flow_full.
+  The drift is a training-length effect, not a flow_full one.
