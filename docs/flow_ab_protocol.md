@@ -617,3 +617,63 @@ and 1. The coverage curve is run at all 8 checkpoints, exactly as for seed 0.
   with a seed interval that includes 0.
 * No dip at 60k for seeds 1 and 2.
 * EDM's decline after 40k repeats in at least one of the two new seeds.
+
+### Chignolin long runs, three seeds: results (2026-11-11)
+
+Report: `logs/training/cln025_long/coverage_curve{,_s12}.json`. Seeds 1 and 2
+shared GPUs two to a card: 6.3 steps/s each, against 8.2 alone, so all four
+runs took 7 h. Folded fraction by training seed (0 / 1 / 2), with MD at 78.3%
+[71.5, 84.7]:
+
+| checkpoint | flow_full | mean | EDM | mean | flow_full − EDM (t over seeds) |
+| --- | --- | --- | --- | --- | --- |
+| 20k | 96.9 / 98.1 / 94.4 | 96.5 | 94.8 / 95.6 / 90.0 | 93.5 | +3.0 [−0.1, +6.1] |
+| 40k | 96.7 / 96.2 / 91.1 | 94.7 | 96.9 / 88.5 / 98.1 | 94.5 | +0.2 [−18.2, +18.6] |
+| 60k | 71.3 / 85.9 / 91.3 | 82.9 | 82.4 / 94.1 / 94.5 | 90.4 | −7.5 [−17.4, +2.4] |
+| 80k | 97.0 / 97.7 / 83.0 | 92.6 | 85.9 / 83.2 / 90.6 | 86.6 | +5.9 [−23.6, +35.5] |
+| 100k | 95.9 / 86.7 / 88.5 | 90.4 | 86.9 / 88.9 / 87.4 | 87.7 | +2.6 [−11.8, +17.0] |
+| 120k | 91.1 / 98.1 / 89.9 | 93.0 | 85.8 / 91.6 / 91.4 | 89.6 | +3.4 [−7.4, +14.2] |
+| 140k | 94.4 / 93.6 / 85.2 | 91.1 | 88.7 / 88.4 / 94.4 | 90.5 | +0.6 [−20.4, +21.6] |
+| final | 94.1 / 89.9 / 85.9 | **90.0** | 89.4 / 90.1 / 87.7 | **89.0** | **+0.9 [−7.6, +9.4]** |
+
+Averaged over all checkpoints, then over seeds:
+
+* flow_full: 91.4% [85.4, 97.4]
+* EDM: 90.2% [86.6, 93.9]
+
+Both intervals lie above MD's.
+
+**Against the prediction:**
+
+* flow_full − EDM is about +5 pts, with an interval that includes 0:
+  **partly**. The interval includes 0, but the difference is +0.9, not +5.
+  Seed 0's +4.8, and its "resolved" +9 to +11 at 80-100k, were seed noise.
+* No 60k dip at seeds 1 and 2: **mixed**.
+  * flow_full seed 1 drops 11 pts at 60k; seed 2 does not.
+  * flow_full also drops 11 pts at 100k, seed 1.
+  * The jumps between successive checkpoints have a standard deviation of
+    5-11 pts for flow_full and 2-6 pts for EDM, so the dip is within that
+    noise. It is not a data-order effect.
+* EDM's decline after 40k repeats in at least one new seed: **weakly**. Late
+  minus early is −5.0 [−14.3, +4.3] pts for EDM, against −5.6 [−6.8, −4.3]
+  for flow_full.
+
+**Reading.**
+
+* **Both recipes over-fold Chignolin by about 11 pts** (about 90% against
+  78%), from the first checkpoint on. The recipe makes no difference.
+* **On Chignolin, more training does not increase the folded fraction.** If
+  anything, both arms ease by about 5 pts after 40k. That is opposite to
+  BBA's single-seed rise from 3.5% to 20%.
+* **Seed 0's single-seed reading was wrong on both counts:**
+  * It showed flow_full folding more than EDM. Over three seeds, the two are
+    the same.
+  * It showed EDM alone recovering after 40k. Over three seeds, both arms ease
+    by a similar amount.
+* **The method lesson is the same as the batch pilot's.** Even with intervals
+  over replicas, one training seed and one checkpoint can't separate recipes.
+  The jumps between checkpoints and the spread between seeds are both larger
+  than the replica interval.
+* **BBA's rising curve is also one seed.** It was monotone across 8
+  checkpoints, so it is more robust than a single point. But it is not yet
+  established either.
