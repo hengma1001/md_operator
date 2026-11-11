@@ -597,3 +597,23 @@ whole trajectory. Each cell is 24 replicas, with a replica-bootstrap interval:
 * These from-scratch runs cannot be compared with the warm-started
   `runs/cln025`. Its free-energy match (78.2% folded by Q > 0.5) used
   a different criterion and a different checkpoint.
+
+### Chignolin long runs, seeds 1 and 2 (pre-registered 2026-11-10, before it ran)
+
+The same two configs, at seeds 1 and 2, with two runs sharing each of GPUs 0
+and 1. The coverage curve is run at all 8 checkpoints, exactly as for seed 0.
+
+**Questions.**
+
+1. Does flow_full fold more than EDM? Measured as the final-checkpoint
+   difference, paired by training seed, with a t-interval over the 3 seeds.
+2. Is the 60k dip a property of seed 0's data order? If so, it should not
+   recur at seeds 1 and 2.
+3. Does EDM's fall from 95-97% to 86-89% after 40k repeat?
+
+**Prediction.**
+
+* flow_full − EDM at the final checkpoint is about +5 pts on the 3-seed mean,
+  with a seed interval that includes 0.
+* No dip at 60k for seeds 1 and 2.
+* EDM's decline after 40k repeats in at least one of the two new seeds.
