@@ -540,3 +540,60 @@ the size of BBA's is compared on the log-odds scale. BBA's 3.5% → 20% is
   90-96% at the end, so it over-folds by the rule.
 * The EDM control also ends above MD's interval, and within 5 pts of flow_full.
   The drift is a training-length effect, not a flow_full one.
+
+### Chignolin long runs: results (2026-11-10)
+
+Report: `logs/training/cln025_long/coverage_curve.json`. Both arms trained in
+about 5.4 h on one GPU each. The MD reference is 78.3% [71.5, 84.7], from the
+whole trajectory. Each cell is 24 replicas, with a replica-bootstrap interval:
+
+| checkpoint | flow_full | EDM | flow_full − EDM |
+| --- | --- | --- | --- |
+| 20k | 96.9% [93.5, 99.4] | 94.8% [90.1, 98.6] | +2.1 [−3.1, +7.7] |
+| 40k | 96.7% [93.5, 99.2] | 96.9% [92.9, 99.6] | −0.1 [−4.4, +4.6] |
+| 60k | 71.3% [61.9, 79.9] | 82.4% [71.3, 92.3] | −11.1 [−24.9, +2.9] |
+| 80k | 97.0% [93.5, 99.4] | 85.9% [75.0, 94.9] | +11.1 [+1.5, +22.6] |
+| 100k | 95.9% [91.6, 99.2] | 86.9% [78.5, 94.2] | +9.0 [+0.7, +18.0] |
+| 120k | 91.1% [85.2, 96.0] | 85.8% [75.5, 94.3] | +5.3 [−4.9, +16.7] |
+| 140k | 94.4% [90.1, 98.0] | 88.7% [79.3, 95.7] | +5.7 [−2.5, +15.6] |
+| final (160k) | **94.1%** [89.8, 97.7] | **89.4%** [79.3, 97.3] | +4.8 [−4.3, +15.3] |
+
+**By the reading rule** (over-folded if the interval lies wholly above
+84.7%):
+
+* flow_full over-folds at every checkpoint except 60k.
+* EDM over-folds at 20k and 40k only. From 60k on, its intervals reach into
+  MD's.
+
+**Against the prediction:**
+
+* flow_full under 85% at 20k, rising with training: **wrong**. It is already
+  at 96.9% at 20k, and there is no upward trend. It sits at 91-97% throughout,
+  apart from the 60k dip.
+* flow_full ends at 90-96%: right (94.1%).
+* EDM ends above MD's interval: **wrong by the rule**. Its point estimate is
+  89.4%, but the interval starts at 79.3%.
+* EDM within 5 pts of flow_full at the end: right (+4.8, interval includes 0).
+
+**Reading.**
+
+* **Chignolin does not reproduce BBA's pattern.** On BBA the over-folding
+  builds with training. On Chignolin both recipes over-fold from the first
+  checkpoint, and the folded fraction does not grow. The training-length
+  story is not supported as a general effect.
+* **If anything, the long run eases EDM back toward MD.** It falls from 95-97%
+  at 20-40k to 86-89%. flow_full stays high.
+* **flow_full folds more than EDM at 80k and 100k,** with intervals that
+  exclude 0. At the end the difference (+4.8) is not resolved.
+* **Both arms dip at 60k.** The two runs share seed 0 and so share data order,
+  which makes a data-order effect plausible, but this does not test it.
+* **The validation loss falls throughout in both arms,** and again does not
+  track the rollout distribution.
+
+**Limits.**
+
+* One training seed per arm. The replica intervals do not include
+  seed-to-seed variation, which on BBA was comparable in size.
+* These from-scratch runs cannot be compared with the warm-started
+  `runs/cln025`. Its free-energy match (78.2% folded by Q > 0.5) used
+  a different criterion and a different checkpoint.
