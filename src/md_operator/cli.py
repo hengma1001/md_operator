@@ -106,6 +106,49 @@ def _build_mdcath_sources(spec: dict):
     return train, val
 
 
+def _build_atlas_sources(spec: dict):
+    """Turn an ``atlas:`` block into ``(train_sources, val_sources)``.
+
+    Reads the ``manifest.json`` written by ``examples/prepare_atlas.py``. Chains
+    longer than ``max_residues`` are dropped (the pair tensor is the superlinear
+    cost), then ``val_chains`` of the rest are held out *by chain*, all runs of a
+    held-out chain together, chosen by a seeded permutation so the split is
+    reproducible and recorded in ``<out_dir>/atlas_split.json`` by the caller.
+    """
+    import numpy as np
+
+    from .data.features import from_pdb
+    from .data.trajectory import TrajectorySource
+
+    manifest = json.loads((Path(spec["prepared_dir"]) / "manifest.json").read_text(encoding="utf-8"))
+    chains = [c for c in manifest["chains"]
+              if int(spec.get("min_residues", 0)) <= c["n_residues"] <= int(spec.get("max_residues", 10**9))]
+    order = np.random.default_rng(int(spec.get("seed", 0))).permutation(len(chains))
+    n_val = int(spec.get("val_chains", 0))
+    val_chains = [chains[i] for i in order[:n_val]]
+    train_chains = [chains[i] for i in order[n_val:]]
+
+    def build(entries):
+        sources = []
+        for c in entries:
+            system, _ = from_pdb(c["topology"])
+            for k, run in enumerate(c["runs"], start=1):
+                coords = np.load(run["path"], mmap_mode="r")
+                if coords.shape[1] != system.num_atoms:
+                    raise ValueError(f"{run['path']}: {coords.shape[1]} atoms, topology has {system.num_atoms}")
+                sources.append(TrajectorySource(
+                    coords=np.asarray(coords, dtype=np.float32), system=system,
+                    frame_interval_ps=float(c["frame_interval_ps"]), temperature_k=float(c["temperature_k"]),
+                    name=f"{c['name']}_r{k}",
+                ))
+        return sources
+
+    split = {"train": sorted(c["name"] for c in train_chains), "val": sorted(c["name"] for c in val_chains)}
+    print(f"[md-operator] ATLAS: {len(train_chains)} train / {len(val_chains)} val chains "
+          f"({len(manifest['chains']) - len(chains)} outside the length bounds)")
+    return build(train_chains), build(val_chains), split
+
+
 def cmd_train(args: argparse.Namespace) -> int:
     """Build the dataset and model from a YAML spec and run the trainer."""
     import torch
@@ -132,6 +175,11 @@ def cmd_train(args: argparse.Namespace) -> int:
     window = spec.get("window", {})
     if "mdcath" in spec:
         sources, val_sources = _build_mdcath_sources(spec["mdcath"])
+    elif "atlas" in spec:
+        sources, val_sources, split = _build_atlas_sources(spec["atlas"])
+        if parallel.is_main():
+            Path(train_cfg.out_dir).mkdir(parents=True, exist_ok=True)
+            (Path(train_cfg.out_dir) / "atlas_split.json").write_text(json.dumps(split, indent=1), encoding="utf-8")
     else:
         sources = _build_sources(spec["data"])
         val_sources = _build_sources(spec["val_data"]) if spec.get("val_data") else []
