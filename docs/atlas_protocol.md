@@ -122,3 +122,65 @@ Smoke tests before launch (2026-11-19), from scratch:
 
 Checkpoints every 10k steps. The 40 validation chains are scored at 50k and
 at the end; the test split stays closed.
+
+## Results (2026-11-20)
+
+Training: 100k steps in 20 h on 4 GPUs (12:16 → 08:15), no failures, no
+out-of-memory events. Evaluation: `examples/eval_atlas.py` with its defaults,
+on the 40 validation chains, for the 50k checkpoint and the final one
+(`runs/atlas_flowfull/eval_val_{50k,final}.json`). Intervals are 95% bootstraps
+over chains. The test split is still closed.
+
+| endpoint | prediction | 50k | final | verdict |
+|---|---|---|---|---|
+| validation loss vs training | falls throughout; within 10% | 6.9% above | 9.1% above | **held**, at the edge |
+| CA RMSF Pearson r, median | 0.5–0.75 | 0.916 [0.847, 0.935] | 0.908 [0.861, 0.929] | **missed, high** |
+| lag fraction 0.2 → 20 ns | 40–80% | 59% [52, 67] | 60% [53, 68] | held |
+| bond RMS (MD 0.042 Å) | ≤ 0.25 Å | 0.124 Å | 0.121 Å [0.117, 0.127] | held |
+| rollout drift > 10 Å | ≤ 10% of replicas | 4.1% [0.9, 8.1] | 5.6% [1.3, 11.3] | held (point); upper bound crosses 10% |
+
+**Loss.** Validation loss fell at 44 of 49 checks; the five rises are each
+≤ 0.0004. The gap to training loss widened steadily (3.4% at 10k, 6.9% at
+50k, 9.1% at 100k) while validation error flattened (0.682 Å at 50k, 0.669 Å
+at 100k). Training loss is a batch average and validation uses EMA weights, so
+the gap is approximate. The second 50k steps fit the training chains and bought
+nothing on held-out ones. The 50k and final checkpoints are indistinguishable
+on every endpoint.
+
+**RMSF came out well above the prediction, so it was checked against
+baselines** (final checkpoint, scratch analysis, same 40 chains):
+
+| per-chain Pearson r with MD RMSF, median | all residues | 10 residues trimmed from each end |
+|---|---|---|
+| model | 0.908 [0.861, 0.929] | 0.781 [0.761, 0.840] |
+| packing baseline: −(CA neighbours within 10 Å in frame 0) | 0.577 [0.530, 0.615] | 0.565 [0.492, 0.607] |
+| distance from the nearest terminus | 0.329 [0.243, 0.424] | — |
+| MD run vs MD run (one 100 ns run against another) | 0.897 [0.868, 0.926] | 0.829 [0.779, 0.873] |
+| model vs one MD run | 0.891 [0.828, 0.913] | — |
+
+The model beats the packing baseline by about 0.3 with or without the termini,
+so the result is not explained by floppy ends or by contact number. Against a
+single MD run it scores 0.89, level with what a second independent MD run
+scores (0.90): at this metric and this run length the model's flexibility
+profile is about as good as another 100 ns of MD. Without the termini it falls
+slightly short of MD self-agreement (0.78 vs 0.83). The prediction was
+anchored on published sequence-only generators; the topology encoder plus the
+real starting structure carries more than assumed.
+
+The *magnitude* is off: the model's RMSF is 1.22× MD's per chain (median,
+[1.13, 1.48]), 1.36× in the trimmed core. Correlation does not see this.
+Worst chains: 1qnx_A (r 0.35), 2qud_A (0.40), 1lri_A (0.49).
+
+**Close contacts, not covered by a prediction.** The closest non-bonded
+heavy-atom contact in model samples averages 1.66 Å [1.62, 1.71] against MD's
+2.39 Å; every one of the 40 chains is below 2.0 Å, where MD's minimum is
+1.96 Å. Bonds are fine; non-bonded packing is not. This is the main defect,
+and a clash or repulsion term is the obvious next change.
+
+**Lag response** is 60% [53, 68] of MD's (model displacement grows 1.61× from
+0.2 to 20 ns, MD 2.03× on these chains), inside the predicted band and
+close to flow_full's figure on BBA.
+
+Next, in this order: (1) a non-bonded repulsion term against the clash
+defect; (2) a calibration check on RMSF magnitude; (3) only once a model is
+chosen on validation, one scoring of the 82-chain test split.
