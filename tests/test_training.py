@@ -254,8 +254,8 @@ def test_clash_exclusion_covers_bonded_and_angle_pairs(system):
 
     sysc = infer_bonds(system, max_dist=3.0, in_place=False)
     b = sysc.bonds[0]
-    ex1 = _clash_exclusion(sysc, 1)
-    ex2 = _clash_exclusion(sysc, 2)
+    ex1 = _clash_exclusion(sysc, 1)[0]
+    ex2 = _clash_exclusion(sysc, 2)[0]
     assert bool(ex1[b[:, 0], b[:, 1]].all()), "bonded pairs must be excluded"
     assert ex2.sum() > ex1.sum(), "separation 2 must exclude strictly more"
     # a 1-3 pair: two atoms sharing a bonded neighbour
@@ -457,3 +457,45 @@ def test_fixed_grid_validation_does_not_depend_on_the_training_seed(config, sour
     assert [scores[0][k] for k in keys] == [scores[1][k] for k in keys]
     # error falls as the input carries more of the answer
     assert scores[0][keys[0]] < scores[0][keys[-1]]
+
+
+@pytest.mark.unit
+def test_clash_exclusion_is_per_example_in_a_mixed_batch():
+    """Each protein in a batch must be excluded by its own bonds, not row 0's."""
+    from md_operator.data.features import synthetic_system
+    from md_operator.data.trajectory import stack_systems
+    from md_operator.evaluation import infer_bonds
+    from md_operator.training.loss import _clash_exclusion
+
+    small = infer_bonds(synthetic_system(4, 4, seed=1), max_dist=3.0, in_place=False)
+    large = infer_bonds(synthetic_system(7, 4, seed=2), max_dist=3.0, in_place=False)
+    batch = stack_systems([small, large])
+    ex = _clash_exclusion(batch, 2)
+    n_small = small.num_atoms
+    assert ex.shape == (2, large.num_atoms, large.num_atoms)
+    # each row equals that protein's own exclusion
+    assert torch.equal(ex[0, :n_small, :n_small], _clash_exclusion(small, 2)[0])
+    assert torch.equal(ex[1], _clash_exclusion(large, 2)[0])
+    # padded bonds (index 0-0, masked) add nothing to the padded atoms of row 0
+    assert not ex[0, :n_small, n_small:].any()
+
+
+@pytest.mark.unit
+def test_disulfides_are_bonded_from_geometry():
+    """SG-SG at bonding distance joins the bond graph even without CONECT records."""
+    import numpy as np
+
+    from md_operator.data.features import _disulfides
+
+    class Res:
+        def __init__(self, name):
+            self.name = name
+
+    class Atom:
+        def __init__(self, name, res):
+            self.name, self.residue = name, Res(res)
+
+    atoms = [Atom("SG", "CYS"), Atom("SG", "CYS"), Atom("SG", "CYS"), Atom("OG", "SER")]
+    xyz = np.array([[0, 0, 0], [2.04, 0, 0], [6.0, 0, 0], [0, 2.0, 0]], dtype=np.float32)
+    assert _disulfides(atoms, xyz, []) == [(0, 1)]
+    assert _disulfides(atoms, xyz, [(1, 0)]) == [], "already bonded pairs are not duplicated"

@@ -42,7 +42,9 @@ def steric_energy(structure: Tensor, excluded: Tensor, mask: Tensor, min_dist: f
     d = torch.cdist(structure, structure)
     viol = (min_dist - d).clamp(min=0.0)
     keep = mask.bool()
-    pair_ok = keep.unsqueeze(-1) & keep.unsqueeze(-2) & ~excluded.unsqueeze(0)
+    if excluded.dim() == 2:
+        excluded = excluded.unsqueeze(0)
+    pair_ok = keep.unsqueeze(-1) & keep.unsqueeze(-2) & ~excluded
     viol = viol * pair_ok.to(viol.dtype)
     return (viol**2).sum(dim=(-1, -2)) / 2.0
 

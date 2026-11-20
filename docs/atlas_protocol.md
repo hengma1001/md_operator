@@ -184,3 +184,52 @@ close to flow_full's figure on BBA.
 Next, in this order: (1) a non-bonded repulsion term against the clash
 defect; (2) a calibration check on RMSF magnitude; (3) only once a model is
 chosen on validation, one scoring of the 82-chain test split.
+
+## Amendment 1 (2026-11-20): the clash term, at sampling time
+
+**Why not in the loss.** The obvious fix, `clash_weight` in the training loss,
+was already tried on BBA and failed: the term fell 11× in training and moved
+the sampled closest contact from 1.40 to 1.26 Å, i.e. not at all
+([`training_scheme.md`](training_scheme.md) §8). It acts on the `x0`
+prediction, a posterior mean, while clashes live in the sample. The same term
+applied as **sampling-time guidance** (`md_operator.guidance.StericGuidance`)
+took BBA from 1.26 to 2.26 Å with dynamics unchanged, at 6% cost and no
+retraining. So the term is added there, to the existing final checkpoint.
+
+**Two fixes it needed first** (both now tested):
+
+1. *Disulfides.* ATLAS topologies have no CONECT records, so mdtraj gives no
+   SG–SG bonds and every disulfide read as a 2.0 Å non-bonded clash: on 120
+   training chains, 23% of MD frames had a "clash" below 2.2 Å, SG–SG being the
+   commonest close pair. `from_mdtraj_topology` now bonds CYS SG pairs closer
+   than 2.5 Å in the reference. The model never reads bonds, so the checkpoint
+   is unchanged; the loss, the metrics and guidance are.
+2. *Per-example exclusion.* `_clash_exclusion` built the excluded-pair mask
+   from the first example's bonds and applied it to the whole batch, which is
+   wrong for a batch of different proteins. It is now `[B, A, A]`, built per
+   example and honouring `bond_mask`.
+
+**Threshold.** With disulfides bonded, the per-frame closest non-bonded
+heavy-atom contact in 120 training chains' MD (3,600 frames) has 0.1st/1st/5th
+percentiles 2.31/2.35/2.40 Å, so the 2.3 Å threshold fires on 0.1% of real
+frames. That is the calibration it had on BBA. Kept.
+
+**Design.** `eval_atlas.py` on `final.pt`, 40 validation chains, settings as
+before, run twice with the new code: unguided (rescore, since the contact
+metric changed) and guided (`--guidance-strength 0.05 --guidance-steps 6
+--guidance-min-dist 2.3`, BBA's settings). Guidance is on for every sample,
+rollouts included.
+
+**Predictions:**
+
+* Closest contact, mean over chains: unguided stays ≈ 1.65 Å; guided rises to
+  ≥ 2.1 Å (BBA reached 2.26 against a 2.3 threshold).
+* Frames with a pair < 2.2 Å: unguided ≥ 90%, guided ≤ 25%.
+* RMSF Pearson median within 0.03 of unguided; lag fraction within its CI;
+  bond RMS no worse than +0.02 Å; drift no worse.
+* RMSF magnitude ratio (model/MD) does not fall below 1.1. Guidance only moves
+  atoms that collide, so it should not fix the 1.22× over-dispersion.
+
+If the guided contact stays below 2.0 Å, the BBA settings are too weak for these
+larger proteins, and the next step is a strength scan on training chains, not
+validation ones.

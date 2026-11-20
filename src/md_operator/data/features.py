@@ -94,6 +94,33 @@ def local_reference_conformer(xyz: np.ndarray, residue_index: np.ndarray) -> Ten
     return torch.from_numpy((xyz - centroids[residue_index]).astype(np.float32))
 
 
+#: SG-SG distance below which two cysteines are taken to be disulfide-bonded.
+#: The covalent bond is ~2.04 A; non-bonded SG-SG contacts sit above 3.4 A.
+DISULFIDE_MAX_A = 2.5
+
+
+def _disulfides(atoms, ref_xyz: np.ndarray, existing: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """CYS SG-SG pairs within ``DISULFIDE_MAX_A`` in the reference, not already bonded.
+
+    PDBs without CONECT/SSBOND records (ATLAS's topologies) give mdtraj no
+    disulfide bonds. Left out, every disulfide reads as a 2.0 A non-bonded
+    clash: 23% of ATLAS MD frames would fail a 2.3 A clash threshold on that
+    alone, and a clash penalty or guidance would pull bonded sulfurs apart.
+    """
+    sg = [i for i, a in enumerate(atoms) if a.name == "SG" and a.residue.name in ("CYS", "CYX")]
+    if len(sg) < 2:
+        return []
+    have = {tuple(sorted(p)) for p in existing}
+    xyz = np.asarray(ref_xyz)[sg]
+    d = np.linalg.norm(xyz[:, None] - xyz[None], axis=-1)
+    out = []
+    for a in range(len(sg)):
+        for b in range(a + 1, len(sg)):
+            if d[a, b] < DISULFIDE_MAX_A and (sg[a], sg[b]) not in have:
+                out.append((sg[a], sg[b]))
+    return out
+
+
 def from_mdtraj_topology(
     topology,
     ref_xyz: np.ndarray,
@@ -150,6 +177,7 @@ def from_mdtraj_topology(
             for b in topology.bonds
             if id(b.atom1) in position and id(b.atom2) in position
         ]
+        pairs += _disulfides(atoms, ref_xyz, pairs)
         if pairs:
             bonds = torch.tensor(pairs, dtype=torch.long).unsqueeze(0)
             lengths = torch.from_numpy(

@@ -180,19 +180,35 @@ class LossConfig:
 
 
 def _clash_exclusion(system: SystemConditioning, separation: int) -> Tensor:
-    """``[A, A]`` mask of pairs too close in the bond graph to count as a clash."""
+    """``[B, A, A]`` mask of pairs too close in the bond graph to count as a clash.
+
+    Built per example from that example's own bonds, honouring ``bond_mask``.
+    A batch of different proteins (ATLAS) has a different bond graph in every
+    row; using row 0's for all of them would exclude the wrong pairs.
+    """
     n = system.num_atoms
     device = system.ref_pos.device
     eye = torch.eye(n, dtype=torch.bool, device=device)
+    batch = system.batch_size
     if system.bonds is None:
-        return eye
-    b = system.bonds[0] if system.bonds.dim() == 3 else system.bonds
-    adj = torch.zeros(n, n, dtype=torch.bool, device=device)
-    adj[b[:, 0], b[:, 1]] = True
-    adj[b[:, 1], b[:, 0]] = True
+        return eye.expand(batch, n, n).clone()
+    b = system.bonds if system.bonds.dim() == 3 else system.bonds.unsqueeze(0)
+    keep = (
+        system.bond_mask.bool()
+        if system.bond_mask is not None
+        else torch.ones(b.shape[:2], dtype=torch.bool, device=device)
+    )
+    if b.shape[0] != batch:
+        b, keep = b.expand(batch, -1, -1), keep.expand(batch, -1)
+    adj = torch.zeros(batch, n, n, dtype=torch.float32, device=device)
+    rows = torch.arange(batch, device=device).unsqueeze(-1).expand_as(b[..., 0])
+    w = keep.to(adj.dtype)
+    adj[rows, b[..., 0], b[..., 1]] = w
+    adj[rows, b[..., 1], b[..., 0]] = w
+    adj = adj > 0
     reach = adj | eye
     for _ in range(max(separation - 1, 0)):
-        reach = reach | ((reach.float() @ adj.float()) > 0)
+        reach = reach | (torch.bmm(reach.float(), adj.float()) > 0)
     return reach
 
 
@@ -211,7 +227,9 @@ def steric_clash_error(
     d = torch.cdist(frame, frame)
     viol = (min_dist - d).clamp(min=0.0)
     keep = system.ref_mask.bool()
-    pair_ok = keep.unsqueeze(-1) & keep.unsqueeze(-2) & ~excluded.unsqueeze(0)
+    if excluded.dim() == 2:
+        excluded = excluded.unsqueeze(0)
+    pair_ok = keep.unsqueeze(-1) & keep.unsqueeze(-2) & ~excluded
     viol = viol * pair_ok.to(viol.dtype)
     n_real = keep.sum(dim=-1).clamp(min=1).to(viol.dtype)
     return (viol**2).sum(dim=(-1, -2)) / (2.0 * n_real)  # /2 for double counting

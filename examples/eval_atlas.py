@@ -16,6 +16,9 @@ independent unit:
 * **bond RMS** and **median closest non-bonded heavy-atom contact**, model and MD.
 * **rollout drift**: the fraction of replicas whose CA-RMSD to their start
   exceeds 10 A at the end of the rollout.
+
+``--guidance-strength`` turns on sampling-time steric guidance
+(:mod:`md_operator.guidance`) for every sample drawn here, rollouts included.
 """
 
 from __future__ import annotations
@@ -87,6 +90,9 @@ def main() -> None:
     parser.add_argument("--lag-starts", type=int, default=24, help="per chain")
     parser.add_argument("--geom-starts", type=int, default=4, help="per chain, bonds and clashes")
     parser.add_argument("--ode-steps", type=int, default=32)
+    parser.add_argument("--guidance-strength", type=float, default=0.0, help="steric guidance; 0 disables it")
+    parser.add_argument("--guidance-steps", type=int, default=6)
+    parser.add_argument("--guidance-min-dist", type=float, default=2.3)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
@@ -100,7 +106,12 @@ def main() -> None:
 
     model = Trainer.load_model(ckpt, device=args.device)
     flow = FlowOperator(model)
-    sampler = Sampler(model, device=args.device, n_samples=16, ode_steps=args.ode_steps)
+    guidance = (
+        dict(strength=args.guidance_strength, steps=args.guidance_steps, min_dist=args.guidance_min_dist)
+        if args.guidance_strength > 0
+        else None
+    )
+    sampler = Sampler(model, device=args.device, n_samples=16, ode_steps=args.ode_steps, guidance_spec=guidance)
 
     rows = []
     for ci, name in enumerate(names):
@@ -122,7 +133,7 @@ def main() -> None:
         hist = torch.from_numpy(np.stack([np.asarray(runs[i % len(runs)][[0, lag]]) for i in range(args.replicas)]))
         res = rollout(flow, system.expand(args.replicas), hist.to(args.device, torch.float32),
                       n_steps=args.rollout_steps, lag_ps=lag * c["frame_interval_ps"], steps=args.ode_steps,
-                      generator=torch.Generator(device=args.device).manual_seed(0))
+                      generator=torch.Generator(device=args.device).manual_seed(0), guidance_spec=guidance)
         frames = res.frames.float().cpu().numpy()[:, :, ca]  # [R, S, nCA, 3]
         model_rmsf = rmsf(frames.reshape(-1, *frames.shape[2:]))
         r = float(np.corrcoef(md_rmsf, model_rmsf)[0, 1])
@@ -139,6 +150,7 @@ def main() -> None:
             "md_step_A": [s["md_step_A"] for s in steps], "model_step_A": [s["model_step_A"] for s in steps],
             "md_bond_rms_A": bonds["md_bond_rms_A"], "model_bond_rms_A": bonds["model_bond_rms_A"],
             "md_contact_A": clash["md_worst_contact_A"], "model_contact_A": clash["model_worst_contact_A"],
+            "md_worst_A": clash["md_worst_A"], "model_worst_A": clash["model_worst_A"],
         }
         rows.append(row)
         print(f"[{ci + 1}/{len(names)}] {name} L={c['n_residues']} rmsf r={r:.3f} "
@@ -170,7 +182,10 @@ def main() -> None:
         "model_contact_A": float(np.mean([x["model_contact_A"] for x in rows])),
         "md_contact_A": float(np.mean([x["md_contact_A"] for x in rows])),
         "drift_fraction": float((drift_all > DRIFT_A).mean()),
+        "model_frames_below_2p2_A": float(np.mean(np.concatenate([x["model_worst_A"] for x in rows]) < 2.2)),
+        "md_frames_below_2p2_A": float(np.mean(np.concatenate([x["md_worst_A"] for x in rows]) < 2.2)),
         "rollout": {"replicas": args.replicas, "steps": args.rollout_steps, "lag_frames": args.rollout_lag},
+        "guidance": guidance,
     }
     print(json.dumps(summary, indent=1))
     if args.out:
