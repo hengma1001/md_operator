@@ -233,3 +233,38 @@ rollouts included.
 If the guided contact stays below 2.0 Å, the BBA settings are too weak for these
 larger proteins, and the next step is a strength scan on training chains, not
 validation ones.
+
+### Amendment 1 results (2026-11-20)
+
+`final.pt`, 40 validation chains, the new code, both runs at once on separate
+GPUs (unguided 5.4 h, guided 6.3 h: guidance costs 17%). Files
+`runs/atlas_flowfull/eval_val_final_{v2,guided}.json`. Differences are paired
+by chain, 95% bootstrap over chains.
+
+| | unguided | guided | paired difference | prediction | verdict |
+|---|---|---|---|---|---|
+| closest contact, mean over chains (MD 2.50 Å) | 1.69 Å [1.64, 1.74] | 2.28 Å [2.28, 2.28] | +0.60 [0.55, 0.64] | unguided ≈ 1.65, guided ≥ 2.1 | held |
+| frames with a pair < 2.2 Å (MD 0%) | 95.9% | 0.0% | — | unguided ≥ 90%, guided ≤ 25% | held |
+| chains below 2.0 Å | 39 of 40 | 0 of 40 | — | — | — |
+| RMSF Pearson r, median | 0.908 [0.861, 0.929] | 0.908 [0.857, 0.931] | −0.001 [−0.002, 0.000] | within 0.03 | held |
+| lag fraction | 59.6% [52.6, 68.2] | 59.5% [52.6, 68.2] | — | within CI | held |
+| bond RMS (MD 0.042 Å) | 0.1215 Å | 0.1216 Å | +0.0002 | ≤ +0.02 | held |
+| drift > 10 Å | 5.6% | 5.9% | +0.3 pt [0.0, 0.9] | no worse | held within noise (one replica) |
+| RMSF magnitude, model/MD, median | 1.22 [1.13, 1.48] | 1.21 [1.14, 1.47] | — | stays ≥ 1.1 | held |
+
+With disulfides bonded, the unguided numbers barely move from the first
+scoring (contact 1.66 → 1.69 Å), so the clash defect was real, not a bonding
+artifact. It is also worse than its mean suggests: 5% of unguided frames have a
+pair closer than 0.96 Å.
+
+Guidance removes it completely and changes nothing else measured. Every
+dynamics and flexibility difference is below 0.002 in r and 0.3 points in
+drift. One thing it does not do is produce MD-like packing. Guided contacts
+pile up at the threshold (per-frame closest pair: 5th percentile 2.27 Å,
+median 2.28 Å) where MD's median is 2.50 Å. Guidance pushes colliding atoms
+to the wall and stops there. Contacts at exactly 2.3 Å are physical but tight;
+an energy check (amber14, as on BBA) is the way to tell whether that matters.
+
+**Status.** Guided sampling at these settings becomes the default for scoring
+ATLAS checkpoints. The over-dispersed RMSF (1.2×) is now the main known defect.
+The test split is still closed.
