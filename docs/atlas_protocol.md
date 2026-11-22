@@ -268,3 +268,39 @@ an energy check (amber14, as on BBA) is the way to tell whether that matters.
 **Status.** Guided sampling at these settings becomes the default for scoring
 ATLAS checkpoints. The over-dispersed RMSF (1.2×) is now the main known defect.
 The test split is still closed.
+
+## Amendment 2 (2026-11-22): why is the model's RMSF 1.2× MD's?
+
+**What the saved evaluation already shows** (final checkpoint, guided, 40
+validation chains):
+
+* The single-step kernel is not too wide: model/MD step size is 0.995
+  [0.974, 1.006] at 0.2 ns and 0.871 [0.807, 0.922] at 20 ns.
+* The RMSF excess is an additive offset of about +0.5 Å on every residue,
+  roughly constant from MD RMSF 0.3 to 2 Å. Rigid residues come out 2× too
+  mobile; the most flexible (MD > 2 Å) slightly too stiff (0.91×).
+* Over the rollout the model wanders 1.19× [1.11, 1.38] further from its
+  start than MD does (CA-RMSD to start, chain medians 4.0 vs 3.2 Å). Per
+  chain this tracks the RMSF excess (r = 0.77).
+
+Together: the step is the right size and the trajectory still ends up too
+spread. That points at the rollout, not the kernel.
+
+**Candidate causes and how they are separated** (`examples/diagnose_rmsf_excess.py`,
+final checkpoint, unguided, 20 validation chains, 8 replicas; the same 90 ns
+covered at 1, 2 and 5 ns lags, and at 1 ns with 96 instead of 32 ODE steps;
+MD compared at exactly the model's times, from the same start frame):
+
+| cause | predicts |
+|---|---|
+| per-step error accumulation (each step adds a little error that MD would undo) | the 90 ns ratio falls with fewer, longer steps (5 ns < 2 ns < 1 ns); ≈ 1 at 10 ns |
+| slow drift per unit *time* (no restoring pull back to the native basin) | the ratio rises with time about equally at every lag |
+| ODE solver bias | 96 vs 32 ODE steps changes the 90 ns ratio by more than 0.05 |
+| pooling 8 replicas against 3 runs | per-trajectory ratio ≈ 1 while the pooled one is ≥ 1.15 |
+
+**Prediction.** Accumulation over the rollout, not the kernel or the solver.
+The ratio is within 0.1 of 1 at 10 ns and rises with time. The solver
+changes it by less than 0.05. The per-trajectory ratio stays above 1.1, so
+pooling is not the explanation. Whether it tracks step count or time is the
+open part; leaning *time* (a one-chain smoke test, 2 replicas, rose from 1.02
+to 1.41 over 90 ns even at 18 steps).
