@@ -314,3 +314,69 @@ start) pooled against MD's 3 runs, and the between-trajectory variance, for
 the 1 ns and 5 ns configs. Prediction: `pooled3_ratio` sits below the 8-replica
 pooled ratio by at least 0.03, and the model's between-trajectory variance
 exceeds MD's at both lags.
+
+### Amendment 2 results (2026-11-24)
+
+20 validation chains, 8 replicas, final checkpoint, unguided. Medians over
+chains, 95% bootstrap over chains. The follow-up reproduces the first run to
+within 0.0002.
+
+**Main run**, model/MD RMSF ratio:
+
+| config | per-trajectory, 10 ns | per-trajectory, 90 ns | pooled (8 vs 3), 90 ns |
+|---|---|---|---|
+| 1 ns lag, 32 ODE steps | 0.95 [0.85, 1.04] | 1.24 [1.01, 1.42] | 1.16 [1.07, 1.50] |
+| 2 ns lag | 0.87 | 1.19 | 1.15 |
+| 5 ns lag | 0.92 | 1.09 | 1.16 |
+| 1 ns lag, 96 ODE steps | 0.95 | 1.25 | 1.17 |
+
+Paired at 90 ns, per-trajectory: 96 − 32 ODE steps +0.007 [0.002, 0.014];
+2 ns − 1 ns lag −0.10 [−0.14, −0.06]; 5 ns − 1 ns −0.24 [−0.32, −0.17].
+Growth from 10 to 90 ns: +0.30 [0.20, 0.42] at 1 ns, +0.15 [0.06, 0.23] at 5 ns.
+
+**Follow-up**, matched trajectory counts:
+
+| | 1 ns lag | 5 ns lag |
+|---|---|---|
+| pooled, 8 replicas vs 3 runs, 90 ns | 1.16 [1.07, 1.50] | 1.16 [0.96, 1.30] |
+| pooled, 3 replicas vs 3 runs, 90 ns | 1.12 [1.01, 1.35] | 1.08 [0.90, 1.16] |
+| paired, 3 − 8 replicas | −0.061 [−0.099, −0.022] | −0.079 [−0.110, −0.050] |
+| between-trajectory variance, model − MD, median | +0.05 Å² (50% of chains above MD) | +0.14 Å² (75% above; mean CI spans 0) |
+| RMSF Pearson r, 90 ns | 0.871 | 0.913 |
+
+Paired, matched counts, 5 ns − 1 ns lag: −0.14 [−0.24, −0.06].
+
+**Verdicts.**
+
+* ODE solver: ruled out (+0.007, threshold 0.05). Held.
+* Pooling: part of it. Matching 3 replicas to MD's 3 runs removes 0.06–0.08 of
+  the excess. The per-trajectory ratio still stays above 1.1 at 1 ns, so
+  pooling is not the whole story. Prediction (≥ 0.03) held.
+* Accumulation over the rollout: confirmed. The excess starts near 1 at 10 ns
+  and grows with time. Prediction held.
+* Step count vs time: mostly step count, against my lean towards time.
+  Covering 90 ns in 18 steps instead of 90 removes 60% of the
+  per-trajectory excess. A smaller time-driven rise remains at 5 ns. Part of
+  the 5 ns gain may be its kernel being 13% too narrow (Amendment 2 above),
+  offsetting rather than fixing.
+* Between-trajectory spread larger than MD's at both lags: not at 1 ns; at
+  5 ns in 75% of chains, but with a mean interval that spans 0. Partly held.
+
+**So the headline 1.21× decomposes into** about 0.06–0.08 of evaluation
+artifact (8 replicas pooled against 3 runs) plus about 0.12 of real excess
+from per-step error compounding along a 1 ns rollout. Rolling out at 5 ns
+brings the matched ratio to 1.08 [0.90, 1.16], no longer distinguishable from
+MD, and lifts RMSF Pearson from 0.87 to 0.91.
+
+**Changes that follow.**
+
+1. `eval_atlas.py` should pool replicas in sets matched to MD's run count
+   (3 replicas per set, averaged over sets) so the ratio compares like with
+   like.
+2. For ensemble properties, roll out at the longest lag the kernel handles
+   well (5 ns here), not 1 ns.
+3. The compounding itself is a training question: the model sees only MD
+   histories and never its own outputs. Training on self-generated histories
+   (noise injection or short unrolled rollouts) targets it directly. Earlier
+   unrolled-loss attempts (semigroup penalty) failed for a different reason,
+   a short Euler proxy for the real sampler, which would need avoiding here.
