@@ -304,3 +304,13 @@ changes it by less than 0.05. The per-trajectory ratio stays above 1.1, so
 pooling is not the explanation. Whether it tracks step count or time is the
 open part; leaning *time* (a one-chain smoke test, 2 replicas, rose from 1.02
 to 1.41 over 90 ns even at 18 steps).
+
+**Addendum before a follow-up run (2026-11-24).** The pooled ratio at 90 ns is
+about 1.16 at every lag while the per-trajectory one falls from 1.24 to 1.09
+with fewer steps. So fewer steps means less wandering within a replica but
+more spread between replicas. Part of the pooled figure may be the 8-vs-3
+trajectory count. The follow-up adds `pooled3_ratio`, 3 replicas (one per MD
+start) pooled against MD's 3 runs, and the between-trajectory variance, for
+the 1 ns and 5 ns configs. Prediction: `pooled3_ratio` sits below the 8-replica
+pooled ratio by at least 0.03, and the model's between-trajectory variance
+exceeds MD's at both lags.

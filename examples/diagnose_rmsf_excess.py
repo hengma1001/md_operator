@@ -92,12 +92,20 @@ def main() -> None:
                 mo_tr = [mo[i, :k_mo] for i in range(args.replicas)]
                 md_pool, mo_pool = rmsf(np.concatenate(md_runs)), rmsf(np.concatenate(mo_tr))
                 md_one = np.mean([rmsf(r).mean() for r in md_runs])
+                # 3 replicas, one per MD start (replica i starts in run i mod 3), pooled
+                # like MD's 3 runs: removes the 8-vs-3 trajectory-count mismatch
+                mo_pool3 = rmsf(np.concatenate(mo_tr[: len(runs)]))
+                # spread *between* trajectories: pooled RMSF^2 minus mean per-trajectory RMSF^2
+                md_between = md_pool.mean() ** 2 - np.mean([rmsf(r).mean() ** 2 for r in md_runs])
+                mo_between3 = mo_pool3.mean() ** 2 - np.mean([rmsf(r).mean() ** 2 for r in mo_tr[: len(runs)]])
                 mo_one = np.mean([rmsf(r).mean() for r in mo_tr])
                 md_d = np.median([ca_rmsd(np.asarray(r[[h + k_md]])[:, ca], np.asarray(r[[h]])[:, ca])[0] for r in runs])
                 mo_d = np.median(ca_rmsd(mo[:, k_mo - 1], hist[:, -1].numpy()[:, ca]))
                 out["windows"][str(w)] = {
                     "pooled_ratio": float(mo_pool.mean() / md_pool.mean()),
                     "per_traj_ratio": float(mo_one / md_one),
+                    "pooled3_ratio": float(mo_pool3.mean() / md_pool.mean()),
+                    "md_between_A2": float(md_between), "model_between3_A2": float(mo_between3),
                     "pearson": float(np.corrcoef(md_pool, mo_pool)[0, 1]),
                     "md_rmsd_to_start_A": float(md_d), "model_rmsd_to_start_A": float(mo_d),
                 }
