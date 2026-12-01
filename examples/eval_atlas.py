@@ -7,10 +7,18 @@ per held-out chain and then summarized with a bootstrap over **chains**, the
 independent unit:
 
 * **CA RMSF Pearson r** (primary). MD RMSF pools the chain's three 100 ns runs.
-  The model's pools ``--replicas`` rollouts of ``--rollout-steps`` steps at
+  The model runs ``--replicas`` rollouts of ``--rollout-steps`` steps at
   ``--rollout-lag`` frames, started from the real two-frame history at the start
-  of each run (replica ``i`` starts in run ``i mod 3``). Both sides are aligned
-  the same way: CA superposition onto the first frame, then onto the mean.
+  of each run (replica ``i`` starts in run ``i mod 3``). Its RMSF is computed
+  the way MD's is: replicas are grouped into **sets of one per MD run** (3
+  trajectories, one from each start), each set is pooled like MD's three runs,
+  and the per-set profiles are averaged. Pooling all replicas at once instead
+  compares 8 trajectories against 3, and more trajectories cover more space:
+  that alone inflated the model/MD RMSF ratio by 0.06-0.08
+  (``docs/atlas_protocol.md``, Amendment 2). Both sides are aligned the same
+  way: CA superposition onto the first frame, then onto the mean.
+* **RMSF scale**, mean model RMSF over mean MD RMSF per chain; correlation is
+  blind to an overall over- or under-dispersion.
 * **lag fraction** between ``--lag-short`` and ``--lag-long`` frames, from
   per-chain mean step sizes, ``(model ratio - 1) / (MD ratio - 1)``.
 * **bond RMS** and **median closest non-bonded heavy-atom contact**, model and MD.
@@ -59,6 +67,24 @@ def rmsf(frames: np.ndarray) -> np.ndarray:
     return np.sqrt(((a - a.mean(0)) ** 2).sum(-1).mean(0))
 
 
+def matched_rmsf(frames: np.ndarray, n_runs: int) -> tuple[np.ndarray, np.ndarray]:
+    """Model RMSF at MD's trajectory count.
+
+    ``frames`` is ``[R, S, A, 3]`` with replica ``i`` started from MD run
+    ``i mod n_runs``. Replicas are grouped into sets ``{k n_runs, ..., k n_runs +
+    n_runs - 1}``, one trajectory per MD start; each set is pooled and its RMSF
+    computed; the profiles are averaged over sets. Returns ``(mean profile,
+    per-set profiles [n_sets, A])``.
+    """
+    n_rep = frames.shape[0]
+    if n_rep % n_runs:
+        raise ValueError(f"{n_rep} replicas is not a multiple of the {n_runs} MD runs")
+    sets = np.stack([
+        rmsf(frames[k: k + n_runs].reshape(-1, *frames.shape[2:])) for k in range(0, n_rep, n_runs)
+    ])
+    return sets.mean(0), sets
+
+
 def ca_rmsd(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """CA-RMSD of each frame of ``a`` to the matching frame of ``b`` after superposition."""
     out = []
@@ -82,7 +108,7 @@ def main() -> None:
     parser.add_argument("--split", default=None, help="atlas_split.json; default: next to the checkpoint")
     parser.add_argument("--which", default="val", choices=["val", "train"])
     parser.add_argument("--max-chains", type=int, default=None)
-    parser.add_argument("--replicas", type=int, default=8)
+    parser.add_argument("--replicas", type=int, default=9, help="a multiple of the MD run count (3 for ATLAS)")
     parser.add_argument("--rollout-steps", type=int, default=100)
     parser.add_argument("--rollout-lag", type=int, default=5, help="frames; 5 = 1 ns")
     parser.add_argument("--lag-short", type=int, default=1)
@@ -135,8 +161,10 @@ def main() -> None:
                       n_steps=args.rollout_steps, lag_ps=lag * c["frame_interval_ps"], steps=args.ode_steps,
                       generator=torch.Generator(device=args.device).manual_seed(0), guidance_spec=guidance)
         frames = res.frames.float().cpu().numpy()[:, :, ca]  # [R, S, nCA, 3]
-        model_rmsf = rmsf(frames.reshape(-1, *frames.shape[2:]))
+        model_rmsf, set_rmsf = matched_rmsf(frames, len(runs))
         r = float(np.corrcoef(md_rmsf, model_rmsf)[0, 1])
+        # the old, mismatched figure, kept for comparison with earlier results
+        pooled_all = rmsf(frames.reshape(-1, *frames.shape[2:]))
         drift = ca_rmsd(frames[:, -1], hist[:, -1].numpy()[:, ca])
 
         steps = step_size_response(sampler, system, src, lags=[args.lag_short, args.lag_long], n_starts=args.lag_starts)
@@ -146,6 +174,10 @@ def main() -> None:
             "name": name, "n_residues": c["n_residues"], "rmsf_pearson": r,
             "md_rmsf_mean_A": float(md_rmsf.mean()), "model_rmsf_mean_A": float(model_rmsf.mean()),
             "md_rmsf_A": md_rmsf.tolist(), "model_rmsf_A": model_rmsf.tolist(),
+            "rmsf_scale": float(model_rmsf.mean() / md_rmsf.mean()),
+            "rmsf_scale_per_set": (set_rmsf.mean(1) / md_rmsf.mean()).tolist(),
+            "rmsf_pearson_pooled_all": float(np.corrcoef(md_rmsf, pooled_all)[0, 1]),
+            "rmsf_scale_pooled_all": float(pooled_all.mean() / md_rmsf.mean()),
             "drift_rmsd_A": drift.tolist(), "final_bond_rms_A": float(res.bond_drift[-1].mean()),
             "md_step_A": [s["md_step_A"] for s in steps], "model_step_A": [s["model_step_A"] for s in steps],
             "md_bond_rms_A": bonds["md_bond_rms_A"], "model_bond_rms_A": bonds["model_bond_rms_A"],
@@ -154,11 +186,12 @@ def main() -> None:
         }
         rows.append(row)
         print(f"[{ci + 1}/{len(names)}] {name} L={c['n_residues']} rmsf r={r:.3f} "
-              f"(MD {row['md_rmsf_mean_A']:.2f} / model {row['model_rmsf_mean_A']:.2f} A) "
+              f"(MD {row['md_rmsf_mean_A']:.2f} / model {row['model_rmsf_mean_A']:.2f} A, x{row['rmsf_scale']:.2f}) "
               f"drift>{DRIFT_A:.0f}A {np.mean(drift > DRIFT_A):.2f} bond {row['model_bond_rms_A']:.3f} "
               f"{time.time() - t0:.0f}s", flush=True)
 
     pr = np.array([x["rmsf_pearson"] for x in rows])
+    sc = np.array([x["rmsf_scale"] for x in rows])
     md_s, mo_s = np.array([x["md_step_A"] for x in rows]), np.array([x["model_step_A"] for x in rows])
 
     def frac(idx):
@@ -173,6 +206,9 @@ def main() -> None:
         "checkpoint": str(ckpt), "which": args.which, "n_chains": len(rows),
         "rmsf_pearson_median": float(np.median(pr)), "rmsf_pearson_median_ci": boot_ci(pr),
         "rmsf_pearson_mean": float(pr.mean()),
+        "rmsf_scale_median": float(np.median(sc)), "rmsf_scale_median_ci": boot_ci(sc),
+        "rmsf_pearson_pooled_all_median": float(np.median([x["rmsf_pearson_pooled_all"] for x in rows])),
+        "rmsf_scale_pooled_all_median": float(np.median([x["rmsf_scale_pooled_all"] for x in rows])),
         "lag_fraction": float(frac(np.arange(len(rows)))),
         "lag_fraction_ci": (float(np.percentile(fr, 2.5)), float(np.percentile(fr, 97.5))),
         "md_lag_ratio": float(md_s[:, 1].mean() / md_s[:, 0].mean()),
@@ -184,6 +220,7 @@ def main() -> None:
         "drift_fraction": float((drift_all > DRIFT_A).mean()),
         "model_frames_below_2p2_A": float(np.mean(np.concatenate([x["model_worst_A"] for x in rows]) < 2.2)),
         "md_frames_below_2p2_A": float(np.mean(np.concatenate([x["md_worst_A"] for x in rows]) < 2.2)),
+        "rmsf_pooling": "sets of one replica per MD run, averaged",
         "rollout": {"replicas": args.replicas, "steps": args.rollout_steps, "lag_frames": args.rollout_lag},
         "guidance": guidance,
     }

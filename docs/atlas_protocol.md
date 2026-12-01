@@ -380,3 +380,23 @@ MD, and lifts RMSF Pearson from 0.87 to 0.91.
    (noise injection or short unrolled rollouts) targets it directly. Earlier
    unrolled-loss attempts (semigroup penalty) failed for a different reason,
    a short Euler proxy for the real sampler, which would need avoiding here.
+
+## Amendment 3 (2026-12-01): RMSF pooled at MD's trajectory count
+
+`eval_atlas.py` now groups replicas into sets of one per MD run (3 trajectories,
+one from each start), pools each set as MD's three runs are pooled, and
+averages the profiles over sets. `--replicas` defaults to 9 (3 sets); a count
+that is not a multiple of the run count is an error. The RMSF scale
+(mean model / mean MD per chain) is a reported endpoint with a bootstrap
+interval. The old all-replica figure is kept as `*_pooled_all` for
+continuity. This changes the measurement, not the model, so it applies to
+every checkpoint scored from here on. The test split stays closed.
+
+**Rescoring** `final.pt`, 40 validation chains, guidance as in Amendment 1,
+9 replicas:
+
+* 1 ns rollout (the protocol's endpoint, 100 steps). Predictions: RMSF scale
+  median 1.10–1.17; the pooled-all scale reproduces ≈ 1.21 within 0.03;
+  RMSF Pearson within 0.02 of 0.908.
+* 5 ns rollout (`--rollout-lag 25 --rollout-steps 20`, the same 100 ns).
+  Predictions: RMSF scale 1.00–1.12, Pearson ≥ 0.90.

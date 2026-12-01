@@ -559,3 +559,47 @@ def test_every_rollout_endpoint_forwards_the_solver_choice(monkeypatch, model, s
     native = torch.as_tensor(np.asarray(source.coords[0]), dtype=torch.float32)
     ev.conformational_coverage(smp, system, source, native=native, lag=2, n_steps=3, burn_in=1, n_replicas=2)
     assert spaces and set(spaces) == {("sigma", "shifted")}, f"solver choice lost on the way: {set(spaces)}"
+
+
+def _eval_atlas():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "examples" / "eval_atlas.py"
+    spec = importlib.util.spec_from_file_location("eval_atlas", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.unit
+def test_matched_rmsf_pools_one_replica_per_md_run():
+    """Model RMSF is pooled in sets of MD's run count, then averaged over sets."""
+    import numpy as np
+
+    ev = _eval_atlas()
+    rng = np.random.default_rng(0)
+    base = rng.normal(size=(12, 3)) * 5
+    frames = base + rng.normal(size=(6, 20, 12, 3))  # 6 replicas, 3 MD runs -> 2 sets
+    mean, sets = ev.matched_rmsf(frames, 3)
+    assert sets.shape == (2, 12)
+    np.testing.assert_allclose(sets[0], ev.rmsf(frames[:3].reshape(-1, 12, 3)))
+    np.testing.assert_allclose(mean, sets.mean(0))
+    with pytest.raises(ValueError, match="multiple"):
+        ev.matched_rmsf(frames[:5], 3)
+
+
+@pytest.mark.unit
+def test_pooling_more_trajectories_inflates_rmsf():
+    """Why the matching matters: replicas that wander to different places look more
+    mobile the more of them are pooled, at fixed per-trajectory motion."""
+    import numpy as np
+
+    ev = _eval_atlas()
+    rng = np.random.default_rng(1)
+    base = rng.normal(size=(12, 3)) * 5
+    offsets = rng.normal(size=(9, 1, 12, 3)) * 0.8  # each replica settles somewhere slightly different
+    frames = base + offsets + rng.normal(size=(9, 30, 12, 3)) * 0.5
+    matched, _ = ev.matched_rmsf(frames, 3)
+    pooled_all = ev.rmsf(frames.reshape(-1, 12, 3))
+    assert pooled_all.mean() > matched.mean()
