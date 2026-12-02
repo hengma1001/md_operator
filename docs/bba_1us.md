@@ -22,3 +22,49 @@ held-out tail. CA-RMSD to experimental 1FME; folded < 2.5 Å.
   autocorrelation no higher than MD's), since flow_full's lag response is
   ~75% of MD's: steps that are too small would *raise* it, so a model value
   well above MD's would contradict that.
+
+## Results (2026-12-02)
+
+![CA-RMSD traces and distributions](figures/bba_1us_rmsd.png)
+
+24 model microseconds (8 starts × 3 seeds), 8 paired MD microseconds, and the
+held-out MD tail (22.3 µs, every 1 ns). Intervals: 95% bootstrap over
+trajectories (model) or starts (paired MD).
+
+| | model, 24 × 1 µs | MD, paired 8 × 1 µs | MD, held-out tail | prediction | verdict |
+|---|---|---|---|---|---|
+| mean CA-RMSD to 1FME | 7.36 Å [6.69, 7.95] | 6.96 Å [5.63, 8.09] | 7.17 Å | within 0.5 Å of the tail | held (+0.19) |
+| folded (< 2.5 Å) | 3.0% [0.8, 5.8] | 3.1% [0.0, 7.6] | 3.8% | 1–10% | held |
+| paired model − MD mean RMSD, per start | +0.41 Å [−0.17, 0.96] | — | — | interval includes 0 | held |
+| RMSD lag-1 autocorrelation at 5 ns | 0.76 [0.72, 0.80] | 0.67 [0.56, 0.77] | — | model ≤ MD | **missed**; paired +0.10 [0.02, 0.19] |
+| frames inside MD's 1st–99th percentile band | 98.2% | — | — | — | — |
+| trajectories that ever reach < 2.5 Å | 9 of 24 | 3 of 8 (every 0.2 ns) | — | — | — |
+
+Quantiles (5/25/50/75/95%) of CA-RMSD: MD tail 2.70/5.62/7.59/8.80/10.54 Å,
+model 2.79/5.88/7.77/9.02/10.83 Å. Bond RMS at the end of the rollouts
+0.175 Å, the same as this checkpoint's earlier figure. No drift: mean RMSD
+over the first 50 ns 7.27 Å, after it 7.37 Å.
+
+**The equilibrium matches.** Over a microsecond the model lands in the same
+place as the DESRES trajectory: the whole CA-RMSD distribution, not only its
+mean, is within about 0.2–0.3 Å at every quantile, and the folded fraction is
+3.0% against 3.8%.
+
+**The dynamics are slower, and the prediction about them had its reasoning
+backwards.** The RMSD trace decorrelates more slowly than MD's at 5 ns (0.76
+vs 0.67, paired +0.10 [0.02, 0.19]). That is what this checkpoint's lag
+response (about 75% of MD's) predicts: steps that are too small leave the
+trace more correlated. The pre-registered reasoning stated that link and then
+drew the inequality the wrong way round. The prediction is recorded as
+missed; the result agrees with the known lag deficit.
+
+**One thing to check, from two starts only.** Starts 1 and 2 begin near the
+folded state. There MD stays below 6 Å for 105 and 720 ns, and the model
+leaves after 5–600 ns depending on the seed (start 2: 90–295 ns against MD's
+720 ns). Yet across all frames the near-native population (< 4 Å) matches:
+model 13.2%, MD 12.5%. Two starts cannot separate "the model's near-native
+dwell times are too short" from chance. Dwell-time statistics from many
+near-native starts would.
+
+Files: `runs/bba_1us/seed{0,1,2}/` (`rmsd.npz`, `summary.json`, and each
+rollout as `model_start<k>.xtc` with `topology_heavy.pdb`).
