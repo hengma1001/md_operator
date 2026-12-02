@@ -400,3 +400,46 @@ every checkpoint scored from here on. The test split stays closed.
   RMSF Pearson within 0.02 of 0.908.
 * 5 ns rollout (`--rollout-lag 25 --rollout-steps 20`, the same 100 ns).
   Predictions: RMSF scale 1.00–1.12, Pearson ≥ 0.90.
+
+### Amendment 3 results (2026-12-01)
+
+`final.pt`, guided, 40 validation chains, 9 replicas (3 matched sets).
+`runs/atlas_flowfull/eval_val_final_matched_{1ns,5ns}.json`.
+
+| | 1 ns rollout (100 steps) | 5 ns rollout (20 steps) | paired, 5 ns − 1 ns |
+|---|---|---|---|
+| **RMSF scale, matched**, median | 1.22 [1.10, 1.41] | 1.11 [0.93, 1.27] | −0.12 [−0.17, −0.07] |
+| RMSF scale, all replicas pooled (old method) | 1.27 | 1.17 | — |
+| paired, matched − all pooled | −0.050 [−0.055, −0.045] | −0.063 [−0.071, −0.056] | — |
+| **RMSF Pearson r**, median | 0.915 [0.878, 0.931] | 0.934 [0.909, 0.952] | +0.028 [0.014, 0.042] |
+| drift > 10 Å | 5.8% | 1.4% | — |
+| closest contact | 2.28 Å | 2.28 Å | — |
+| bond RMS | 0.122 Å | 0.124 Å | — |
+| lag fraction (independent of the rollout) | 60% [53, 68] | 60% [53, 68] | — |
+
+**Against the predictions.**
+
+* 1 ns, RMSF scale 1.10–1.17: **missed**, 1.22. Pearson within 0.02 of 0.908:
+  held (0.915). Pooled-all reproduces 1.21 within 0.03: **missed**, 1.27.
+* 5 ns, RMSF scale 1.00–1.12: held (1.11). Pearson ≥ 0.90: held (0.934).
+
+**Why the 1 ns predictions missed.** The matching does what it should: on the
+same samples it lowers the ratio by 0.050 [0.045, 0.055]. But this set of
+rollouts came out more dispersed than the earlier one (pooled-all 1.27 against
+1.21 with 8 replicas; a ninth replica adds about 0.01). The per-chain scale
+varies by 0.06 (median SD) between sets of the same model, and the median
+over 40 chains has an interval 0.3 wide. A single scoring pins the
+1 ns scale only to about ±0.15. The 1.10–1.17 prediction subtracted the
+pooling correction from one draw of a noisy number, and the next draw was
+higher. The paired comparisons are the reliable figures, not the
+unpaired medians.
+
+**What stands.** At 1 ns the model is still over-dispersed by about 1.2×.
+The pooling artifact was real but smaller than the 20-chain diagnostic
+suggested (0.05–0.06, not 0.06–0.08). Rolling out at 5 ns is better on every
+rollout endpoint at once, paired on the same chains: scale −0.12, Pearson
++0.028, drift 5.8% → 1.4%, with contacts and bonds unchanged.
+
+**Change of operating setting.** ATLAS rollouts for ensemble properties use
+`--rollout-lag 25 --rollout-steps 20` (5 ns) from here on. The pre-registered
+1 ns endpoint is still computed and reported next to it, not replaced.
