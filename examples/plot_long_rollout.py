@@ -38,9 +38,9 @@ def main() -> None:
     shown = list(range(0, n, max(1, n // 8)))[:8]
     rows = (len(shown) + 3) // 4
     s0 = summ[0]
-    name = f"CA-RMSD to {s0.get('native', '1FME')} (Å)"
+    name = f"CA-RMSD to {s0.get('native', '1FME').removesuffix('_native')} (Å)"
     model_all = np.concatenate([d["model"].ravel() for d in data])
-    top = max(np.percentile(d0["md_dense"], 99.9), np.percentile(model_all, 99.9))
+    top = max(np.percentile(d0["md_dense"], 99.9), np.percentile(model_all, 99.5))
     ymax = float(np.ceil(top / 2) * 2)
 
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "axes.edgecolor": MUTED,
@@ -64,14 +64,15 @@ def main() -> None:
         if j % 4:
             ax.set_yticklabels([])
         else:
-            ax.set_ylabel(name)
+            ax.set_ylabel("CA-RMSD (Å)")
         if j // 4 == rows - 1:
             ax.set_xlabel("time from start (ns)")
         else:
             ax.set_xticklabels([])
 
     ax = fig.add_subplot(gs[rows, :])
-    bins = np.linspace(0, ymax, 81)
+    hmax = float(np.ceil(max(model_all.max(), d0["tail"].max())))  # every frame counted
+    bins = np.linspace(0, hmax, 101)
     ax.hist(d0["tail"], bins=bins, density=True, histtype="stepfilled", color=MD_C, alpha=0.25, lw=0)
     ax.hist(d0["tail"], bins=bins, density=True, histtype="step", color=MD_C, lw=1.6)
     ax.hist(model_all, bins=bins, density=True, histtype="step", color=MODEL_C, lw=2.0)
