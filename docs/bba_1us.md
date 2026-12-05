@@ -2,7 +2,7 @@
 
 Written before the run (2026-12-02).
 
-**Setup.** `examples/bba_long_rollout.py`, checkpoint
+**Setup.** `examples/bba_long_rollout.py` (since renamed `examples/long_rollout.py`), checkpoint
 `runs/flowab_40000/flow_full_s0/final.pt` (flow_full, 40k steps; chosen
 because its 1 µs coverage was the closest to MD of the BBA checkpoints: mean
 CA-RMSD 7.07 vs 7.24 Å, folded 3.3% vs 3.5%; EDM and the 5-epoch run

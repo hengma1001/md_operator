@@ -1,13 +1,18 @@
-"""1 us BBA (1FME) rollouts against the DESRES fast-folding trajectory.
+"""1 us model rollouts against a DESRES fast-folding trajectory, by CA-RMSD.
 
-    python examples/bba_long_rollout.py runs/flowab_40000/flow_full_s0/final.pt --out runs/bba_1us
+    python examples/long_rollout.py runs/flowab_40000/flow_full_s0/final.pt --system bba --out runs/bba_1us
+    python examples/long_rollout.py runs/cln025_flowfull_long/final.pt --system cln025 --out runs/cln025_1us
+    python examples/long_rollout.py runs/nug2_long/final.pt --system nug2 --n-starts 16 --out runs/nug2_1us
 
-``--n-starts`` start frames, evenly spaced over the held-out tail (frame
-1,003,000 on). From each, the model rolls out ``--steps`` steps at ``--lag``
-frames (default 200 x 5 ns = 1 us) from the real two-frame history, and the
-real MD microsecond that follows the same start is the paired reference. All
-frames are scored by C-alpha RMSD to the experimental 1FME structure, the
-convention of ``eval_bba.py`` (folded: < 2.5 A).
+``--n-starts`` start frames, evenly spaced over the system's held-out frames:
+the tail for BBA and Chignolin, and for NuG2 the eight interleaved held-out
+blocks (an equal number of starts in each; see eval_nug2.py for why a tail is
+the wrong split there). From each, the model rolls out ``--steps`` steps at
+``--lag`` frames (default 200 x 5 ns = 1 us) from the real two-frame history,
+and the real MD microsecond that follows the same start is the paired
+reference. All frames are scored by C-alpha RMSD to the system's native
+structure (folded: < 2.5 A), the conventions of eval_bba.py, coverage_curve.py
+and eval_nug2.py.
 
 Writes ``<out>/rmsd.npz`` (model and paired MD traces, plus the whole held-out
 tail as the equilibrium reference), ``<out>/summary.json``, and each model
@@ -29,6 +34,17 @@ from md_operator.rollout import rollout
 from md_operator.training import Trainer
 
 import eval_bba
+import eval_nug2
+
+#: label, topology, native, trajectory, held-out [start, end) frame ranges
+SYSTEMS = {
+    "bba": ("BBA (1FME)", eval_bba.PDB, eval_bba.NATIVE_PDB, eval_bba.TRAJ, [(eval_bba.VAL_START, None)]),
+    # CLN0.pdb is the unfolded start; the native is the one every Chignolin
+    # evaluation has used (coverage_curve.py).
+    "cln025": ("Chignolin (CLN025)", "/homes/heng.ma/Research/FoldingTraj/CLN025/CLN025-0-protein/CLN0.pdb",
+               "data/natives/CLN025_native.pdb", "data/CLN025_heavy.npy", [(481_000, None)]),
+    "nug2": ("NuG2 (Protein G)", eval_nug2.PDB, eval_nug2.NATIVE_PDB, eval_nug2.TRAJ, eval_nug2.held_out_blocks()),
+}
 
 
 def ca_rmsd_to(frames: np.ndarray, ref: np.ndarray) -> np.ndarray:
@@ -52,11 +68,12 @@ def boot(v: np.ndarray, n: int = 10_000, seed: int = 0) -> list[float]:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("checkpoint")
+    p.add_argument("--system", default="bba", choices=sorted(SYSTEMS))
     p.add_argument("--n-starts", type=int, default=8)
     p.add_argument("--lag", type=int, default=25, help="frames of 200 ps; 25 = 5 ns")
     p.add_argument("--steps", type=int, default=200, help="200 x 5 ns = 1 us")
     p.add_argument("--ode-steps", type=int, default=32)
-    p.add_argument("--folded", type=float, default=eval_bba.FOLDED_THRESHOLD_A)
+    p.add_argument("--folded", type=float, default=2.5)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="cuda")
     p.add_argument("--out", required=True)
@@ -66,22 +83,26 @@ def main() -> None:
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    traj = np.load(eval_bba.TRAJ, mmap_mode="r")
-    top = md.load(eval_bba.PDB)
+    label, pdb, native_pdb, traj_path, ranges = SYSTEMS[args.system]
+    traj = np.load(traj_path, mmap_mode="r")
+    ranges = [(a, traj.shape[0] if b is None else b) for a, b in ranges]
+    top = md.load(pdb)
     heavy = top.topology.select("not element H")
     heavy_top = top.atom_slice(heavy)
     heavy_top.save_pdb(str(out / "topology_heavy.pdb"))
     ca = heavy_top.topology.select("name CA")
-    native_md = md.load(eval_bba.NATIVE_PDB)
+    native_md = md.load(native_pdb)
     native = native_md.atom_slice(native_md.topology.select("name CA")).xyz[0] * 10.0
     if len(native) != len(ca):
         raise SystemExit(f"native has {len(native)} CA, topology {len(ca)}")
 
     span = args.lag * args.steps  # frames covered by one rollout
-    first, last = eval_bba.VAL_START + args.lag, traj.shape[0] - span - 1
-    starts = np.linspace(first, last, args.n_starts).astype(int)
+    if args.n_starts % len(ranges):
+        raise SystemExit(f"--n-starts must be a multiple of the {len(ranges)} held-out ranges")
+    per = args.n_starts // len(ranges)  # history and the whole rollout stay inside one range
+    starts = np.concatenate([np.linspace(a + args.lag, b - span - 1, per).astype(int) for a, b in ranges])
 
-    system, _ = from_pdb(eval_bba.PDB)
+    system, _ = from_pdb(pdb)
     system = system.to(args.device)
     flow = FlowOperator(Trainer.load_model(Path(args.checkpoint), device=args.device))
     hist = torch.from_numpy(np.stack([np.asarray(traj[[s - args.lag, s]], dtype=np.float32) for s in starts]))
@@ -94,7 +115,7 @@ def main() -> None:
     md_rmsd = np.stack([ca_rmsd_to(np.asarray(traj[s + args.lag: s + span + 1: args.lag])[:, ca], native)
                         for s in starts])  # MD at exactly the model's times
     md_dense = np.stack([ca_rmsd_to(np.asarray(traj[s: s + span + 1])[:, ca], native) for s in starts])
-    tail = np.asarray(traj[eval_bba.VAL_START::5])[:, ca]  # every 1 ns of the held-out tail
+    tail = np.concatenate([np.asarray(traj[a:b:5])[:, ca] for a, b in ranges])  # held-out MD, every 1 ns
     tail_rmsd = np.concatenate([ca_rmsd_to(c, native) for c in np.array_split(tail, 50)])
 
     for i, s in enumerate(starts):
@@ -114,6 +135,8 @@ def main() -> None:
 
     d = model_rmsd.mean(1) - md_rmsd.mean(1)
     summary = {
+        "system": args.system, "label": label, "native": Path(native_pdb).stem,
+        "held_out_us": sum(b - a for a, b in ranges) * 0.2 / 1000,
         "checkpoint": args.checkpoint, "starts": starts.tolist(), "lag_ns": args.lag * 0.2, "steps": args.steps,
         "duration_us": span * 0.2 / 1000, "folded_threshold_A": args.folded,
         "model": stats(model_rmsd), "md_paired": stats(md_rmsd),
