@@ -1,0 +1,84 @@
+# ATLAS flow_full plus Fourier-slot blocks, pointwise arm. Identical to
+# train_atlas_flow_full.yaml (same seed, so the same 40 held-out chains) except
+# for the four fno_* lines and out_dir. The spectral and pointwise arms have the
+# same parameter count; the pointwise arm swaps the FFT mixing for a per-token
+# MLP, so spectral minus pointwise isolates global mixing along the chain.
+#
+#   torchrun --standalone --nproc-per-node 4 -m md_operator.cli train examples/train_atlas_fno_pointwise.yaml --from-scratch
+#
+# Protocol and predictions: docs/atlas_fno.md.
+
+atlas:
+  prepared_dir: data/atlas
+  # Bounds the pair tensor. Measured peak (flow_full loss, bf16, batch 16 on one
+  # rank): 4.1 GiB at 60 residues, 16.7 at 150, 27.7 at 200, 58.1 at 300. A
+  # 300-residue chain pads its whole per-rank batch, so 300 is the cap that
+  # still fits beside other users on a 96 GB card. Keeps 974 of 1,238 chains.
+  max_residues: 300
+  # Held out by chain (all three runs together), seeded permutation; the split
+  # is written to <out_dir>/atlas_split.json.
+  val_chains: 40
+  seed: 0
+
+model:
+  target: displacement
+  # From data/atlas/manifest.json, the 974 chains <= 300 residues: superposed
+  # heavy-atom RMS displacement 1.66 A at 0.2 ns, 2.23 at 1 ns, 2.99 at 5 ns,
+  # 3.80 at 20 ns; 2.8 A pooled over the four (log-spaced) lags.
+  sigma_data: 2.8
+  history_len: 2
+  lag_conditioning: true
+  lag_ref_ps: 2000.0           # 2 ns, the geometric mean of 0.2 and 20 ns
+  # every ATLAS run is 300 K
+  temperature_conditioning: false
+  self_conditioning: true
+  superpose_window: true
+  # No ESMFold2 trunk cache exists for ATLAS, so tokens come from the
+  # in-package residue/chain encoder.
+  learned_topology_conditioning: true
+  state_position_scale: 16.0
+  state_velocity_scale: 2.8
+  fno_pre_layers: 2
+  fno_post_layers: 2
+  fno_block: pointwise
+  fno_modes: 16
+
+window:
+  # 1 to 100 frames == 0.2 to 20 ns. The window spans 2 x 100 frames of the
+  # 501 in a run, leaving 301 start points even at the widest lag.
+  lag_frames_min: 1
+  lag_frames_max: 100
+  lag_sampling: loguniform
+  history_spacing: lag
+
+loss:
+  # the flow-matching recipe (flow_full in docs/flow_ab_protocol.md)
+  weighting: velocity
+  time_dist: logitnormal_t
+  p_mean: 0.0
+  p_std: 1.0
+  self_cond_prob: 0.5
+  bond_weight: 0.05
+  semigroup_weight: 0.0
+
+train:
+  # 100k steps x 64 windows = 6.4M windows, about 7 passes over the 2,802
+  # training runs' 301 start points each.
+  steps: 100000
+  # global batch; 16 per rank on 4 GPUs. batch 64 / lr 1e-4 is the setting the
+  # large-batch pilot passed on 3 seeds (docs/parallel.md).
+  batch_size: 64
+  lr: 1.0e-4
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 1000
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  num_workers: 4
+  log_every: 50
+  val_every: 2000
+  val_batches: 20
+  ckpt_every: 10000
+  out_dir: runs/atlas_fno_pointwise
+  seed: 0
+  device: cuda
