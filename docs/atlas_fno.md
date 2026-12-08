@@ -128,3 +128,23 @@ concentrated in the longest third (−0.011 [−0.018, −0.003] pointwise, −0
 **Decision.** Fourier slots stay off. No arm beats the baseline on any endpoint,
 so a second seed (about 20 h on 4 GPUs per arm) is not worth running unless the question of a small
 penalty from the slots matters for something else.
+
+## Second seed (written before the runs, 2026-12-08)
+
+The user asked for it. Spectral and pointwise are retrained with `--seed 1`:
+new initialization, data order and noise draws. `atlas.seed` stays 0, so the
+40 validation chains are the same. The baseline is not retrained, so
+comparisons with it stay single-seed. Output in `runs/atlas_fno_{arm}_s1`,
+scored with the same command, and compared with `compare_atlas_arms.py`.
+
+**What decides it.** The seed-0 penalties for spectral (lag fraction −0.9 pts,
+bond RMS +0.0016 Å) count as replicated only if seed 1's spectral − pointwise
+has the same sign *and* a paired interval that excludes 0 on that endpoint.
+The pooled estimate reported is the mean of the two seeds' differences.
+
+**Prediction.** Neither penalty replicates: seed 1's spectral − pointwise
+interval includes 0 on lag fraction and on bond RMS, or the sign flips. That
+is, the seed-0 differences were training noise. RMSF Pearson stays null, and
+there is still no length trend. If either penalty does replicate, the
+conclusion becomes "Fourier mixing costs a little" rather than "does nothing".
+Either way the decision to keep the slots off stands.
