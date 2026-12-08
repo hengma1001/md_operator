@@ -69,6 +69,62 @@ between seeds, and on BBA single-seed comparisons have misled more than once
 in either direction is reported as a single-seed result. It needs a second seed
 before it is claimed.
 
-## Results
+## Results (2026-12-08)
 
-(to be filled in after the runs)
+Both new arms trained 100k steps without incident (run with
+`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`: without it the extra slots
+pushed the allocator to 85–95 GB and into retries). Final validation loss:
+spectral 0.4578, pointwise 0.4577. The baseline was re-scored in the same
+batch and reproduces `eval_val_final_matched_5ns.json` exactly on every
+endpoint, so the evaluation is deterministic and the three arms are comparable.
+
+`examples/compare_atlas_arms.py`, output in `runs/atlas_fno_ab_comparison.json`.
+Differences are A − B, 95% paired bootstrap over the 40 validation chains.
+
+| endpoint | spectral | pointwise | baseline | spectral − pointwise | pointwise − baseline | spectral − baseline |
+|---|---|---|---|---|---|---|
+| lag fraction | 57.5% | 58.3% | 59.5% | −0.9 pts [−1.4, −0.4] | −1.2 pts [−1.9, −0.5] | −2.1 pts [−2.9, −1.3] |
+| RMSF Pearson, median | 0.936 | 0.937 | 0.934 | −0.001 [−0.022, +0.007] | +0.003 [−0.011, +0.015] | +0.002 [−0.019, +0.010] |
+| bond RMS (Å) | 0.1259 | 0.1243 | 0.1238 | +0.0016 [+0.0003, +0.0031] | +0.0005 [−0.0005, +0.0015] | +0.0021 [+0.0011, +0.0034] |
+| RMSF scale, median | 1.151 | 1.108 | 1.107 | +0.042 [−0.029, +0.073] | +0.002 [−0.023, +0.042] | +0.044 [−0.026, +0.082] |
+| contact (Å) | 2.280 | 2.280 | 2.280 | +0.0004 [0.0000, +0.0008] | −0.0002 [−0.0006, +0.0001] | +0.0002 [−0.0003, +0.0006] |
+
+Length dependence of spectral − pointwise (chains 196–291 residues in the
+longest third):
+
+| per-chain difference | Spearman with length | longest third | all chains |
+|---|---|---|---|
+| RMSF Pearson | +0.20 [−0.18, +0.52] | +0.003 [−0.012, +0.021] | −0.006 |
+| 20 ns step ratio (model / MD) | +0.27 [−0.04, +0.53] | −0.004 [−0.009, +0.002] | −0.011 |
+
+### Verdicts
+
+| prediction | verdict |
+|---|---|
+| spectral − pointwise null on RMSF Pearson | **held** |
+| spectral − pointwise null on lag fraction | **missed**: spectral is lower by 0.9 points, interval excludes 0 |
+| spectral − pointwise null on bond RMS | **missed**: spectral is worse by 0.0016 Å (1.3%), interval excludes 0 |
+| no length trend | **held**: both Spearman intervals include 0; the longest third shows nothing separated |
+| both slot arms have bond RMS ≤ 0.124 Å | **missed** for spectral (0.1259); pointwise 0.1243 is above as written but not separated from the baseline |
+| lag fraction and RMSF r within the baseline's intervals | **held** for both arms |
+| overturn: spectral better, concentrated in long chains | **did not happen** |
+
+**Reading.** Fourier mixing does not help on ATLAS, where the chains are long
+enough for it to have a chance. The two missed nulls point the wrong way for
+the layer: spectral is slightly *worse* than its matched pointwise control on
+dynamics and on bonds, and nowhere better. Both effects are small (under one
+point of lag fraction, about 1% of bond RMS), far inside the baseline's own
+interval over chains, and from one training seed each. The paired bootstrap
+makes them look separated because every chain moves together; it says nothing
+about seed-to-seed training noise, which on BBA has been larger than this. So
+by the rule fixed in advance they are single-seed results and are not claimed.
+
+The extra 2.96M parameters also buy nothing: pointwise − baseline is null on
+RMSF and bonds, and 1.2 points lower on lag fraction (single seed). Both slot
+arms lag slightly more than the baseline, and the step-ratio difference is
+concentrated in the longest third (−0.011 [−0.018, −0.003] pointwise, −0.014
+[−0.022, −0.007] spectral, against the baseline).
+
+**Decision.** Fourier slots stay off. No arm beats the baseline on any endpoint,
+so a second seed (about 20 h on 4 GPUs per arm) is not worth running unless the question of a small
+penalty from the slots matters for something else.
