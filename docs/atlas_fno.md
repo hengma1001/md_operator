@@ -148,3 +148,50 @@ is, the seed-0 differences were training noise. RMSF Pearson stays null, and
 there is still no length trend. If either penalty does replicate, the
 conclusion becomes "Fourier mixing costs a little" rather than "does nothing".
 Either way the decision to keep the slots off stands.
+
+### Second-seed results (2026-12-09)
+
+Training: 100k steps each, no errors. Final validation loss spectral 0.4566,
+pointwise 0.4551 (seed 0: 0.4578, 0.4577). Scored with the same command as
+seed 0; comparison in `runs/atlas_fno_ab_comparison_s1.json`.
+
+| endpoint | spectral s0 / s1 | pointwise s0 / s1 | spectral − pointwise, seed 0 | spectral − pointwise, seed 1 | mean of the two seeds |
+|---|---|---|---|---|---|
+| lag fraction | 57.5% / 56.0% | 58.3% / 58.3% | −0.9 pts [−1.4, −0.4] | −2.3 pts [−3.3, −1.3] | −1.6 pts |
+| RMSF Pearson, median | 0.936 / 0.931 | 0.937 / 0.934 | −0.001 [−0.022, +0.007] | −0.003 [−0.013, +0.006] | −0.002 |
+| bond RMS (Å) | 0.1259 / 0.1259 | 0.1243 / 0.1230 | +0.0016 [+0.0003, +0.0031] | +0.0029 [+0.0011, +0.0054] | +0.0023 (1.8%) |
+
+Length dependence, seed 1 spectral − pointwise: Spearman with length +0.11
+[−0.21, +0.40] for RMSF Pearson and +0.12 [−0.22, +0.43] for the 20 ns step
+ratio. In the longest third, RMSF Pearson is −0.012 [−0.025, −0.002] (spectral
+worse; seed 0 had +0.003 [−0.012, +0.021]), and the step ratio is −0.006
+[−0.014, +0.001].
+
+| prediction (second seed) | verdict |
+|---|---|
+| the lag-fraction penalty does not replicate | **missed**: same sign, interval excludes 0 |
+| the bond penalty does not replicate | **missed**: same sign, interval excludes 0 |
+| RMSF Pearson stays null | **held** |
+| still no length trend | **held**: both Spearman intervals include 0. The longest third is separated on RMSF Pearson in seed 1 but not in seed 0, and points against spectral. |
+
+**Reading.** By the rule fixed in advance, the conclusion changes from "Fourier
+mixing does nothing" to **"Fourier mixing costs a little"**. Averaged over the
+two seeds, the spectral blocks lower the lag fraction by about 1.6 points and
+raise bond RMS by about 0.002 Å, against a pointwise control with the same
+parameter count. Neither is large, and RMSF Pearson is unchanged. The ordering
+holds in every pairing: both spectral models lag more than both pointwise
+models, and have worse bonds.
+
+A caution on the size. Seed-to-seed spread is uneven: the two pointwise models
+agree to 0.1 point of lag fraction, but the two spectral models differ by 1.5
+[0.5, 2.5] points. With two seeds per arm the size of the penalty is uncertain
+by about that much. Its sign is not.
+
+Against the baseline (which has one seed only), the pointwise slots lower lag
+fraction by 1.2 points in both seeds (seed 1: −1.25 [−2.2, −0.3]) and leave
+RMSF and bonds unchanged. So the extra slots by themselves cost about a point
+of lag response, and the FFT mixing costs about another point and a half.
+
+**Decision.** Unchanged: Fourier slots stay off. The test that could have
+favoured them, ATLAS chains up to 291 residues, shows a small consistent cost
+and no benefit on long chains.
