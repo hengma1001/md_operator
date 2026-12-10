@@ -233,3 +233,54 @@ Chignolin's do.
 The stratified swarm described above would replace the start-limited
 intervals with state-resolved ones. It would also test whether the fast
 crossings come from particular microstates.
+
+## 1 ns rollouts: pre-registration (2026-12-10)
+
+Written while the rollouts ran, before reading any of their output.
+
+**Run.** `examples/long_rollout.py --lag 5 --steps 1000`: 1 µs of 1 ns
+steps, against 200 × 5 ns before. The checkpoints, starts (the span is
+5,000 frames either way) and seeds 0–2 are the same as the 5 ns set. The
+history is spaced at the step, here 1 ns. All three checkpoints trained on
+lags of 0.2–500 ns, so 1 ns is in range. Outputs: `runs/<system>_1us_1ns/`.
+
+**Scoring.**
+* **MSM.** `examples/msm_model.py`, which now reads the step from
+  `summary.json`. It uses the same MD microstates and 200 ns lag; the paired
+  MD is taken at 1 ns spacing.
+* **RMSF.** `examples/rmsf_fast_folders.py` (new):
+  * Cα RMSF is computed separately for each 1 µs trajectory, about its own
+    superposed mean, and averaged per start. So 3 model seeds against 1 MD
+    run do not inflate it.
+  * The 5 ns and 1 ns sets and the paired MD are all scored on the same 5 ns
+    frames.
+  * Scale is the median over residues of model/MD; Pearson r is over
+    residues.
+  * The 1 ns − 5 ns difference is paired over starts, with a 95% bootstrap.
+
+5 ns baselines with this script:
+
+| | scale | Pearson r |
+|---|---|---|
+| Chignolin | 0.79 [0.46, 1.56] | 0.99 |
+| BBA | 1.14 [1.02, 1.34] | 0.99 |
+| NuG2 | 0.85 [0.72, 1.13] | 0.97 |
+
+**Predictions.** The basis is the ATLAS finding: error compounds per
+autoregressive step. There, the 1 ns RMSF scale was 1.22 against 1.11 at
+5 ns, and bonds drifted more.
+
+1. **RMSF grows.** RMSF scale at 1 ns minus at 5 ns is above 0 on all three
+   systems, and its interval excludes 0 on at least one.
+2. **RMSF shape holds.** Pearson r changes by less than 0.05 on every system.
+   The profile is set by the fold, not the step.
+3. **Bonds drift more.** Final bond RMS is higher at 1 ns on all three
+   systems.
+4. **Crossings stay at least as fast.** Model t2 at 1 ns ≤ model t2 at 5 ns
+   (point estimates) on every system. On all three it stays below the
+   full-MD t2.
+5. **Chignolin still over-folds.** π_F > 0.85, against MD's 0.79.
+
+Prediction 4 is the uncertain one. It would fail if 5 ns steps cause the
+fast crossings, for example by jumping barriers that 1 ns steps would have
+to climb. If so, 1 ns rollouts would put t2 closer to MD's.

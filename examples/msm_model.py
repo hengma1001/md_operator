@@ -8,10 +8,11 @@ Takes the featurizer, folded PCCA+ set and per-state folded fractions that
 ``build_msm.py`` saved under ``runs/msm/<system>/`` and places on the same
 200 microstates:
 
-* **model**: every ``model_start*.xtc`` under ``<rollouts>/seed*/`` (5 ns
-  frames), each preceded by its real MD start frame;
+* **model**: every ``model_start*.xtc`` under ``<rollouts>/seed*/`` (frames
+  at the rollout step read from ``summary.json``, 5 or 1 ns), each preceded by
+  its real MD start frame;
 * **paired MD**: the MD that follows the same starts, over the same span, at
-  the same 5 ns spacing -- the model's data volume, from the real dynamics.
+  the same spacing -- the model's data volume, from the real dynamics.
 
 Both are estimated identically at ``--lags`` (reversible maximum likelihood,
 largest connected set), read as a two-state process like the MD MSM
@@ -85,7 +86,8 @@ def main() -> None:
     _, _, _, traj_path, _ = long_rollout.SYSTEMS[args.system]
     traj = np.load(traj_path, mmap_mode="r")
     ca, _ = build_msm.ca_indices(args.system)
-    step = 25  # 5 ns in 200 ps frames
+    dt = json.loads(next(Path(args.rollouts).glob("seed*/summary.json")).read_text())["lag_ns"]  # model step, ns
+    step = round(dt / 0.2)  # in 200 ps MD frames
 
     model_groups: dict[int, list[np.ndarray]] = {}
     md_groups: dict[int, list[np.ndarray]] = {}
@@ -102,21 +104,21 @@ def main() -> None:
     keys = sorted(model_groups)
     mg, pg = [model_groups[k] for k in keys], [md_groups[k] for k in keys]
     n_model = sum(len(g) for g in mg)
-    span_us = (len(mg[0][0]) - 1) * 5 / 1000
+    span_us = (len(mg[0][0]) - 1) * dt / 1000
     print(f"{args.system}: {len(keys)} starts, {n_model} model trajectories x {span_us:.1f} us", flush=True)
 
     # full-MD MSM at the same lags, on the 1 ns discrete trajectory
     md_dtraj = np.load(d / "dtraj.npy")
-    result = {"system": args.system, "rollouts": args.rollouts, "n_starts": len(keys),
+    result = {"system": args.system, "rollouts": args.rollouts, "step_ns": dt, "n_starts": len(keys),
               "n_model_traj": n_model, "span_us": span_us, "lags": {}}
     for lag_ns in args.lags:
-        lag = round(lag_ns / 5)
+        lag = round(lag_ns / dt)
         full = estimate([md_dtraj], round(lag_ns / md_summary["dt_ns"]), folded_set, frac_f, md_summary["dt_ns"])
         r = {"md_full": full,
-             "model": estimate([x for g in mg for x in g], lag, folded_set, frac_f, 5.0),
-             "model_ci": boot(mg, lag, folded_set, frac_f, 5.0, args.n_boot),
-             "md_paired": estimate([x for g in pg for x in g], lag, folded_set, frac_f, 5.0),
-             "md_paired_ci": boot(pg, lag, folded_set, frac_f, 5.0, args.n_boot)}
+             "model": estimate([x for g in mg for x in g], lag, folded_set, frac_f, dt),
+             "model_ci": boot(mg, lag, folded_set, frac_f, dt, args.n_boot),
+             "md_paired": estimate([x for g in pg for x in g], lag, folded_set, frac_f, dt),
+             "md_paired_ci": boot(pg, lag, folded_set, frac_f, dt, args.n_boot)}
         result["lags"][str(lag_ns)] = r
         print(f"lag {lag_ns:.0f} ns")
         for k in ("md_full", "md_paired", "model"):
