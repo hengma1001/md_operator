@@ -11,7 +11,8 @@ ATLAS RMSF by ~0.06, see rmsf-excess notes in atlas_protocol.md).
 
 All sets are scored on the same 5 ns frames (``--every-ns``): a 1 ns set is
 subsampled, and the paired MD is the microsecond after each start at that
-spacing. Statistics: scale = median over residues of model / MD RMSF, Pearson
+spacing. Sets are paired by start order; each is scored against the MD after
+its own starts (a 1 ns set's starts sit up to 4 ns before a 5 ns set's). Statistics: scale = median over residues of model / MD RMSF, Pearson
 r over residues, both with 95% bootstraps over starts; and for the second and
 later sets, the paired difference from the first set (same starts, same
 resamples). Writes ``runs/msm/<system>/rmsf.json``.
@@ -97,12 +98,14 @@ def main() -> None:
                    min(len(v) for v in per_start.values()))
     keys = sets[args.sets[0]][0]
     for s, v in sets.items():
-        if not np.array_equal(v[0], keys):
-            raise SystemExit(f"{s} has different starts from {args.sets[0]}")
+        # long_rollout.py puts the first start at range start + lag, so a 1 ns set's starts sit up
+        # to 20 frames (4 ns) before a 5 ns set's; pair by order, each against its own paired MD
+        if len(v[0]) != len(keys) or np.abs(v[0] - keys).max() > 25:
+            raise SystemExit(f"{s}: starts do not pair with {args.sets[0]}")
     span = 1000.0  # ns
-    md_rmsf = np.stack([rmsf(np.asarray(traj[k + step: k + step + round(span / 0.2): step][:, ca], dtype=np.float32))
-                        for k in keys])
-
+    md_by_set = {s: np.stack([rmsf(np.asarray(traj[k + step: k + step + round(span / 0.2): step][:, ca],
+                                              dtype=np.float32)) for k in v[0]]) for s, v in sets.items()}
+    md_rmsf = md_by_set[args.sets[0]]
     rng = np.random.default_rng(0)
     idx = rng.integers(0, len(keys), (args.n_boot, len(keys)))
     ci = lambda v: [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))]
@@ -110,9 +113,10 @@ def main() -> None:
            "md_mean_rmsf_A": float(md_rmsf.mean()), "md_rmsf_per_residue_A": md_rmsf.mean(0).tolist(), "sets": {}}
     base = None
     for s, (_, model, lag_ns, n_seeds) in sets.items():
-        sc, r = stats(model, md_rmsf)
-        boots = np.array([stats(model[i], md_rmsf[i]) for i in idx])
-        entry = {"lag_ns": lag_ns, "seeds_per_start": n_seeds, "scale": sc, "scale_ci": ci(boots[:, 0]),
+        md_s = md_by_set[s]
+        sc, r = stats(model, md_s)
+        boots = np.array([stats(model[i], md_s[i]) for i in idx])
+        entry = {"lag_ns": lag_ns, "starts": sets[s][0].tolist(), "md_mean_rmsf_A": float(md_s.mean()), "seeds_per_start": n_seeds, "scale": sc, "scale_ci": ci(boots[:, 0]),
                  "pearson": r, "pearson_ci": ci(boots[:, 1]), "mean_rmsf_A": float(model.mean()),
                  "rmsf_per_residue_A": model.mean(0).tolist()}
         if base is None:

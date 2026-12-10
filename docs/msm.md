@@ -284,3 +284,103 @@ autoregressive step. There, the 1 ns RMSF scale was 1.22 against 1.11 at
 Prediction 4 is the uncertain one. It would fail if 5 ns steps cause the
 fast crossings, for example by jumping barriers that 1 ns steps would have
 to climb. If so, 1 ns rollouts would put t2 closer to MD's.
+
+## 1 ns rollouts: results (2026-12-10)
+
+**Deviation from the pre-registration: the starts are not identical.**
+`long_rollout.py` puts the first start at range start + lag. So the 1 ns
+set's starts sit 0–20 frames (0–4 ns) before the 5 ns set's. The sets are
+paired by start order, and each is scored against the MD after its own
+starts. A 4 ns shift inside a 1 µs window is far below the timescales
+compared here.
+
+Paired 1 ns − 5 ns differences come from one bootstrap resample of starts
+applied to both sets (`examples/compare_msm_sets.py`, new, MSM lag 200 ns).
+RMSF comes from `examples/rmsf_fast_folders.py`, scored on 5 ns frames.
+
+### RMSF (model / paired MD, median over residues)
+
+| | 5 ns scale | 1 ns scale | 1 ns − 5 ns | Pearson r, 5 / 1 ns | Δr |
+|---|---|---|---|---|---|
+| Chignolin | 0.79 [0.46, 1.56] | 1.01 [0.62, 2.04] | **+0.22** [+0.01, +0.58] | 0.992 / 0.998 | +0.005 [−0.04, +0.05] |
+| BBA | 1.14 [1.02, 1.34] | 1.01 [0.92, 1.16] | **−0.13** [−0.26, −0.02] | 0.990 / 0.983 | −0.007 [−0.03, +0.01] |
+| NuG2 | 0.85 [0.72, 1.13] | 1.05 [0.83, 1.40] | +0.20 [+0.00, +0.41] | 0.965 / 0.956 | −0.009 [−0.08, +0.05] |
+
+At 1 ns the RMSF scale is 1.0 on all three systems: it rose on Chignolin
+and NuG2 and fell on BBA. The profile shape doesn't change.
+
+### MSM kinetics (200 ns lag; model point estimate, then the 1 ns − 5 ns paired difference)
+
+| | MD (full) | 5 ns model | 1 ns model | 1 ns − 5 ns |
+|---|---|---|---|---|
+| **Chignolin** t2 | 0.42 µs | 0.16 | 0.18 | +0.03 [−0.15, +0.09] |
+| π_F | 0.79 | 0.94 | 0.88 | **−0.06** [−0.11, −0.01] |
+| τ_fold | 0.54 µs | 0.17 | 0.21 | +0.04 [−0.15, +0.11] |
+| τ_unfold | 1.99 µs | 2.6 | 1.5 | **−1.1** [−6.3, −0.5] |
+| **BBA** t2 | 3.7 µs | 0.80 | 0.81 | +0.01 [−1.16, +0.46] |
+| π_F | 0.26 | 0.20 | 0.61 | **+0.41** [+0.14, +0.71] |
+| τ_fold | 14 µs | 4.1 | 1.3 | **−2.7** [−13.4, −1.2] |
+| τ_unfold | 5.1 µs | 0.99 | 2.1 | +1.1 [−0.1, +8.6] |
+| **NuG2** t2 | 17.9 µs | 2.8 | 5.6 | +2.8 [−5.0, +20.0] |
+| π_F | 0.56 | 0.93 | 0.55 | −0.37 [−0.69, +0.08] |
+| τ_fold | 32 µs | 3.0 | 10.1 | +7.1 [−3.5, +79.8] |
+| τ_unfold | 40 µs | 38 | 12.5 | −25 [−327, +504] |
+
+The raw fraction of rollout frames below 2.5 Å, paired 1 ns − 5 ns:
+
+| | 5 ns | 1 ns | paired MD | 1 ns − 5 ns |
+|---|---|---|---|---|
+| Chignolin | 0.93 | 0.88 | 0.83 | −0.05 [−0.10, +0.01] |
+| BBA | 0.030 | 0.088 | 0.034 | **+0.06** [+0.02, +0.10] |
+| NuG2 | 0.50 | 0.45 | 0.43 | **−0.05** [−0.11, −0.00] |
+
+Final bond RMS, mean of 3 seeds, 5 ns → 1 ns:
+* Chignolin 0.087 → 0.094 Å
+* BBA 0.175 → 0.169 Å
+* NuG2 0.167 → 0.193 Å
+
+### Verdicts
+
+| # | prediction | result | verdict |
+|---|---|---|---|
+| 1 | RMSF scale higher at 1 ns on all three, resolved on ≥ 1 | +0.22 (resolved), −0.13 (resolved, wrong sign), +0.20 (borderline) | **missed**: BBA went down |
+| 2 | Pearson r changes by < 0.05 | +0.005, −0.007, −0.009 | **held** |
+| 3 | bond RMS higher at 1 ns on all three | higher on Chignolin and NuG2, lower on BBA; 3 seeds, no interval | **missed** on BBA |
+| 4 | t2 at 1 ns ≤ at 5 ns, and below MD on all three | all three point estimates slightly higher at 1 ns, all differences unresolved; below MD on all (NuG2's interval reaches 25 µs, above MD's 17.9) | **missed** on the first part, **held** on the second |
+| 5 | Chignolin π_F > 0.85 | 0.88 | **held** |
+
+### Reading
+
+**The 5 ns step does not cause the fast barrier crossings.** At 1 ns, t2
+is unchanged within error on all three systems. 1/t2 is still 2.3×
+(Chignolin), 4.6× (BBA) and 3.2× (NuG2) MD's. The fault is in the model's
+kinetics at every step size tried. It is not an artifact of large steps
+jumping barriers.
+
+**The step size moves the equilibrium, in system-specific directions.** With
+t2 fixed, the balance between folding and unfolding shifts:
+* **BBA** folds 3× faster at 1 ns (τ_fold 1.3 vs 4.1 µs; MD 14). It
+  over-folds: 8.8% of frames below 2.5 Å against 3.0% at 5 ns and 3.4% for
+  the paired MD; π_F 0.61 against MD's 0.26.
+* **Chignolin** unfolds faster at 1 ns (τ_unfold 1.5 vs 2.6 µs; MD 2.0),
+  so it over-folds a little less (0.88 vs 0.93; MD 0.83).
+* **NuG2** has an MSM equilibrium of π_F 0.55 at 1 ns, MD's value
+  (0.56); at 5 ns it was 0.93. The difference is not resolved
+  (−0.37 [−0.69, +0.08]), but the raw folded fraction moves toward MD's
+  (0.45 vs 0.50; MD 0.43, resolved).
+
+Neither step size is uniformly better. 1 ns is closer to MD on NuG2, and
+slightly closer on Chignolin's equilibrium. 5 ns is closer on BBA's
+equilibrium.
+
+**RMSF over a microsecond tracks how many folding events the rollout
+contains, not error compounding.** BBA's RMSF fell at 1 ns even though it
+took 5× as many steps. That contradicts the ATLAS mechanism the prediction
+was built on. These proteins fold and unfold within the window, so RMSF
+mostly measures time spent unfolded. On BBA the 1 ns set sits folded
+longer, so its RMSF drops. The ATLAS compounding result (stable folded
+chains) does not transfer to fast folders.
+
+**Limits.** One checkpoint per system; 8–16 starts; a single 1 µs per start
+and seed. Only paired differences with intervals are claimed. Bond RMS has
+no interval.
