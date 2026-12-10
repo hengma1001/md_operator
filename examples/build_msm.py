@@ -95,9 +95,16 @@ class Featurizer:
         return d.argmin(1)
 
 
+class _Unpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        if name == "Featurizer":  # pickled from ``python build_msm.py``, i.e. as __main__.Featurizer
+            return Featurizer
+        return super().find_class(module, name)
+
+
 def load(path: Path) -> Featurizer:
     with open(path, "rb") as f:
-        return pickle.load(f)
+        return _Unpickler(f).load()
 
 
 def block_ci(x: np.ndarray, n_blocks: int = 10, seed: int = 0) -> list[float]:

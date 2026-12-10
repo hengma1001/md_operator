@@ -46,7 +46,8 @@ def estimate(dtrajs: list[np.ndarray], lag: int, folded_set, frac_f, dt_ns: floa
         out["active_states"] = int(m.n_states)
         out["active_fraction"] = float(c.selected_count_fraction)
         return out
-    except Exception:  # an all-folded or all-unfolded resample has no slow process
+    except (ZeroDivisionError, ValueError, IndexError):
+        # the largest connected set holds only one basin (pi_F = 0 or 1), or too few states
         return None
 
 
@@ -59,6 +60,8 @@ def boot(groups: list[list[np.ndarray]], lag, folded_set, frac_f, dt_ns, n=500, 
         if r is not None:
             res.append(r)
     keys = ("folded_fraction", "pcca_folded_population", "t2_us", "tau_fold_us", "tau_unfold_us")
+    if not res:
+        return {"n_ok": 0}
     return {"n_ok": len(res), **{k: [float(np.percentile([r[k] for r in res], q)) for q in (2.5, 97.5)]
                                   for k in keys}}
 
@@ -119,6 +122,9 @@ def main() -> None:
         for k in ("md_full", "md_paired", "model"):
             v = r[k]
             ci = r.get(f"{k}_ci", {})
+            if v is None:  # e.g. folded and unfolded starts never connected: no folding process
+                print(f"  {k:10s} no two-state estimate on the largest connected set")
+                continue
             print(f"  {k:10s} " + "  ".join(
                 f"{q} {v[q]:.3g}" + (f" [{ci[q][0]:.3g}, {ci[q][1]:.3g}]" if q in ci else "")
                 for q in ("pcca_folded_population", "t2_us", "tau_fold_us", "tau_unfold_us")), flush=True)

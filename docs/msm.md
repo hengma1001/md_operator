@@ -129,3 +129,107 @@ predictions are that the estimate is not resolved.
 NuG2 kinetics. That needs a swarm: many short rollouts started evenly over
 the MD microstates (e.g. 3 per state × 200 states × 300 ns), estimated at
 the same lag. It is not part of this pre-registration.
+
+## Model results (2026-12-10)
+
+![MD implied timescales; folding and unfolding times, MD vs model](figures/msm_fast_folders.png)
+
+`examples/msm_model.py`, outputs `runs/msm/<system>/model_<system>_1us.json`;
+figure `examples/plot_msm.py`. Lag 200 ns. MD: the full-trajectory MSM with
+block intervals. Model and paired MD: bootstrap over starts.
+
+| | Chignolin MD | Chignolin model | BBA MD | BBA model | NuG2 MD | NuG2 model |
+|---|---|---|---|---|---|---|
+| π_F | 0.79 [0.72, 0.84] | **0.94** [0.91, 0.97] | 0.26 [0.13, 0.38] | 0.19 [0.07, 0.39] | 0.56 [0.25, 0.80] | **0.93** [0.81, 0.99] |
+| τ_fold | 0.54 [0.44, 0.71] µs | **0.17** [0.18, 0.34] µs | 14 [9.9, 30] µs | **4.1** [2.5, 14.8] µs | 32 [19, 118] µs | **3.0** [2.0, 14.1] µs |
+| τ_unfold | 1.99 [1.46, 2.60] µs | 2.6 [2.3, 8.7] µs | 5.1 [3.5, 7.6] µs | **0.98** [0.42, 3.1] µs | 40 [18, 114] µs | 38 [20, 362] µs |
+| t2 | 0.42 [0.36, 0.53] µs | **0.16** [0.17, 0.32] µs | 3.7 [2.9, 5.2] µs | **0.79** [0.37, 2.3] µs | 18 [12, 39] µs | **2.8** [2.0, 13.3] µs |
+| folded, RMSD < 2.5 Å | 0.79 | 0.94 | 0.042 | 0.027 [0.003, 0.078] | 0.46 | 0.71 [0.55, 0.80] |
+
+Bold: the model's interval excludes the MD point estimate.
+
+On Chignolin the model's point estimates of τ_fold and t2 sit just below
+their own bootstrap intervals. Resamples with repeated starts are biased
+upward, so the interval's lower end is conservative.
+
+The paired MD (the same starts, the same microsecond after each) can't
+estimate these quantities, which is what prediction 5 said:
+* **BBA:** τ_fold 118 µs [0.8, 909].
+* **NuG2:** the 16 MD microseconds never cross between folded and unfolded,
+  so the largest connected set holds one basin. Only 18 of 500 resamples
+  gave any estimate.
+
+So the comparison is model against the full-MD MSM, with the model's own
+interval.
+
+### Verdicts
+
+| # | prediction | result | verdict |
+|---|---|---|---|
+| 1 | Chignolin π_F 0.85–0.95 | 0.94 [0.91, 0.97] | **held** |
+| 2 | Chignolin τ_fold ≤ 0.36 µs | 0.17 µs, 3.2× shorter than MD | **held** |
+| 3 | Chignolin τ_unfold 1.0–4.0 µs | 2.6 [2.3, 8.7] µs | **held** on the point estimate; interval reaches 8.7 |
+| 4 | Chignolin t2 < 0.42 µs | 0.16 µs | **held** |
+| 5 | BBA, NuG2 unresolved (τ_fold interval > 3× wide) | model: BBA 5.9× wide, NuG2 7× wide; paired MD gives no estimate | **held** on its own terms, but too pessimistic. The model's intervals still exclude MD (see below). |
+| 6 | BBA folded fraction within 3 points of 4.1% | 2.7% [0.3, 7.8] | **held** |
+| 7 | t2 model ≥ paired MD | BBA 0.79 vs 6.9 µs; NuG2 paired has no estimate | **missed** on BBA (the opposite direction); not testable on NuG2 |
+
+### Reading
+
+**The model's barrier crossings are too fast on all three systems.**
+1/t2 is the sum of the folding and unfolding rates. Against MD it is:
+* Chignolin: 2.7× higher;
+* BBA: 4.7× higher;
+* NuG2: 6.4× higher.
+
+Which direction is too fast depends on the system:
+* **Chignolin and NuG2: folding is too fast; unfolding is right.**
+  Chignolin τ_fold is 3.2× shorter; NuG2 is 11× shorter, with the upper
+  bound at 14 µs against MD's 32 µs. τ_unfold matches MD on both (2.6 vs
+  2.0 µs; 38 vs 40 µs).
+* **BBA: both directions are too fast, unfolding the most.** τ_unfold is 5×
+  shorter, with the upper bound at 3.1 µs against MD's 5.1. τ_fold is 3.4×
+  shorter.
+
+That fits the earlier hint ([`bba_1us.md`](bba_1us.md)) that the model
+leaves BBA's folded region sooner than MD does.
+
+**Direct counts agree.** Counting switches between the folded and unfolded
+PCCA+ sets that last ≥ 50 ns, model against the paired MD:
+
+| | model | paired MD |
+|---|---|---|
+| Chignolin, folding per unfolded µs | 8.4 | 3.0 |
+| Chignolin, unfolding per folded µs | 0.45 | 0.60 |
+| BBA, unfolding per folded µs | 3.75 | 0.87 |
+| BBA, folding per unfolded µs | 0.67 | 0.44 |
+| NuG2, folding | 16 in 18 unfolded µs | 0 in 8 µs |
+
+**The folding is real, not a projection artifact.** Model frames on the
+folded states have the same RMSD to native as MD's on those states (medians
+0.93 vs 0.93 Å, 3.98 vs 3.90, 1.79 vs 1.76). Per frame, model RMSD minus
+the MD median of the same microstate has a median of −0.10 to 0.00 Å.
+
+**Fast crossings, slow decorrelation within a basin.** The RMSD trace's
+lag-1 autocorrelation at 5 ns is higher than MD's (+0.10 BBA, +0.15 NuG2),
+and that was read as "slower dynamics". It isn't. Within a basin, the
+model's 5 ns steps are too small (lag response ~75–79%). Between basins it
+crosses far too often. Prediction 7 rested on the first reading and failed.
+
+**NuG2's matched folded fraction was a short-window coincidence.** Over
+1 µs the model sat at 50% folded against MD's 47%. Its MSM puts the
+equilibrium at π_F 0.93 (MD 0.56) and RMSD < 2.5 Å at 71% (MD 46%). The
+1 µs windows were too short to relax that far: the model's t2 is ~3 µs.
+This predicts that NuG2 rollouts much longer than 3 µs will over-fold, as
+Chignolin's do.
+
+**Limits.**
+* Each system has one checkpoint, with one training seed.
+* Each model MSM comes from 24–48 nonequilibrium microseconds, starting
+  from 8–16 frames.
+* The MD MSMs on BBA and NuG2 still drift up ~4% from 200 to 300 ns lag.
+  That would widen the gap slightly, not close it.
+
+The stratified swarm described above would replace the start-limited
+intervals with state-resolved ones. It would also test whether the fast
+crossings come from particular microstates.
