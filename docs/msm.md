@@ -566,3 +566,54 @@ swarm's absolute populations are not equilibrium estimates.
 * The swarm starts include training frames: the MSM spans the whole
   trajectory, and the models trained on most of it.
 * The bias above keeps the swarm's π_F from being read as an equilibrium.
+
+## Stratified swarm at 1 ns steps: pre-registration (2026-12-11)
+
+Written before any 1 ns swarm rollout was run. The smoke test (144 NuG2
+starts, 10 steps, in the scratchpad) was used only to check the code and
+timing.
+
+**Why.** The 1 ns − 5 ns MSM differences above come from 8–16 starts.
+Most are unresolved, and the two sets' starts differ by up to 4 ns. Rerunning
+the swarm at 1 ns from the *identical* 600 starts per system gives a paired,
+state-resolved comparison of the step size.
+
+**Design.** `examples/msm_swarm.py run --step-ns 1 --steps 500 --starts
+runs/msm_swarm/<system>/starts.npy --out runs/msm_swarm_1ns`:
+* the same starts, checkpoints, ODE steps (32) and seed as the 5 ns swarm;
+  history is one step (1 ns) back;
+* the MD swarm is the same 500 ns of MD, now at 1 ns spacing;
+* `analyze` as before (lags 50 and 200 ns, **primary 200 ns**), and the new
+  `compare` mode: one bootstrap resample of start states (300) applied to
+  both swarms. Times are compared as the ratio 1 ns / 5 ns, populations as
+  the difference.
+
+5 ns swarm baselines (lag 200 ns, model): t2 0.13 / 0.44 / 5.1 µs;
+τ_fold 0.14 / 4.3 / 5.5 µs; τ_unfold 1.4 / 0.49 / 62 µs (Chignolin / BBA /
+NuG2).
+
+**Predictions** (primary lag 200 ns):
+
+0. **Spacing control.** The MD swarm at 1 ns spacing against itself at 5 ns
+   (same trajectories): the t2 ratio interval contains 1 on all three
+   systems. If not, the estimator depends on frame spacing, and step-size
+   effects are read only from model/MD-swarm ratios at matched spacing.
+1. **Crossings stay too fast.** The 1 ns model/MD-swarm t2 ratio interval is
+   below 1 on all three.
+2. **The step doesn't set t2.** The paired 1 ns / 5 ns model t2 ratio
+   interval contains 1 on all three (the 1 µs result, now with paired starts).
+3. **BBA folds faster at 1 ns.** τ_fold ratio 1 ns / 5 ns interval below 1,
+   and the fraction of frames below 2.5 Å higher at 1 ns (interval
+   excludes 0). This is the 1 µs result: 1.3 vs 4.1 µs, 8.8% vs 3.0%.
+4. **Chignolin unfolds faster at 1 ns.** τ_unfold ratio interval below 1
+   (1 µs: 1.5 vs 2.6 µs). This is the least certain prediction.
+5. **NuG2 folds more slowly at 1 ns.** τ_fold ratio point estimate above 1
+   (1 µs: 10.1 vs 3.0 µs, unresolved). Its interval is not predicted to
+   exclude 1.
+6. **Barrier location unchanged.** Per-state crossing probabilities at 1 ns
+   correlate with the MD swarm's at r > 0.5 on all three.
+7. **No step effect on bonds.** The final bond RMS differs from 5 ns by
+   less than 0.01 Å on every system.
+
+**Cost.** 5× the 5 ns swarm's steps, about 4.5 h on two shared GPUs
+(Chignolin, then BBA, then NuG2).
