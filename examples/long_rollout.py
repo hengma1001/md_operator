@@ -144,7 +144,7 @@ def main() -> None:
                     "folded_fraction": float((tail_rmsd < args.folded).mean()), "n_frames": int(len(tail_rmsd))},
         "paired_mean_rmsd_diff_A": float(d.mean()), "paired_mean_rmsd_diff_ci": boot(d),
         "rmsd_autocorr_5ns": {"model": lag1_autocorr(model_rmsd), "md": lag1_autocorr(md_rmsd)},
-        "final_bond_rms_A": float(res.bond_drift[-1].mean()),
+        "final_bond_rms_A": float(res.bond_drift[:, -1].mean()),  # [B, steps]: last step, all starts
     }
     np.savez(out / "rmsd.npz", model=model_rmsd, md=md_rmsd, md_dense=md_dense, tail=tail_rmsd, starts=starts,
              t_model_ns=args.lag * 0.2 * np.arange(1, args.steps + 1), t_dense_ns=0.2 * np.arange(span + 1))

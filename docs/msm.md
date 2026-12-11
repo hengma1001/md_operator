@@ -334,10 +334,28 @@ The raw fraction of rollout frames below 2.5 Å, paired 1 ns − 5 ns:
 | BBA | 0.030 | 0.088 | 0.034 | **+0.06** [+0.02, +0.10] |
 | NuG2 | 0.50 | 0.45 | 0.43 | **−0.05** [−0.11, −0.00] |
 
-Final bond RMS, mean of 3 seeds, 5 ns → 1 ns:
-* Chignolin 0.087 → 0.094 Å
-* BBA 0.175 → 0.169 Å
-* NuG2 0.167 → 0.193 Å
+Final-frame bond RMS over all trajectories, 5 ns → 1 ns, recomputed from
+the saved XTCs (`runs/msm/bond_recompute.json`; XTC rounding to 0.01 Å adds
+a few thousandths of an Å):
+
+| | 5 ns | 1 ns | 1 ns − 5 ns |
+|---|---|---|---|
+| Chignolin | 0.082 Å | 0.084 Å | +0.002 [−0.004, +0.008] |
+| BBA | 0.173 Å | 0.168 Å | **−0.005** [−0.010, −0.001] |
+| NuG2 | 0.177 Å | 0.178 Å | +0.001 [−0.007, +0.008] |
+
+**Correction.** `long_rollout.py` wrote `final_bond_rms_A` as
+`bond_drift[-1].mean()`. `bond_drift` is laid out [trajectory, step], so
+that was the *last start's* bond RMS averaged over steps, not the final step
+over all starts. It is now fixed, as is the same line in `eval_atlas.py`.
+The ATLAS comparisons used `model_bond_rms_A` from `bonded_geometry`, so they
+are unaffected.
+
+The figures quoted from that field were close to the corrected ones:
+* `bba_1us.md`: 0.175 Å (corrected 0.173 Å);
+* `long_rollout_systems.md`: 0.15–0.19 Å for NuG2 (corrected 0.177 Å).
+
+A first draft of this section gave per-seed values from that field.
 
 ### Verdicts
 
@@ -345,7 +363,7 @@ Final bond RMS, mean of 3 seeds, 5 ns → 1 ns:
 |---|---|---|---|
 | 1 | RMSF scale higher at 1 ns on all three, resolved on ≥ 1 | +0.22 (resolved), −0.13 (resolved, wrong sign), +0.20 (borderline) | **missed**: BBA went down |
 | 2 | Pearson r changes by < 0.05 | +0.005, −0.007, −0.009 | **held** |
-| 3 | bond RMS higher at 1 ns on all three | higher on Chignolin and NuG2, lower on BBA; 3 seeds, no interval | **missed** on BBA |
+| 3 | bond RMS higher at 1 ns on all three | +0.002 (null), −0.005 (resolved, lower), +0.001 (null) | **missed**: no system is resolved higher |
 | 4 | t2 at 1 ns ≤ at 5 ns, and below MD on all three | all three point estimates slightly higher at 1 ns, all differences unresolved; below MD on all (NuG2's interval reaches 25 µs, above MD's 17.9) | **missed** on the first part, **held** on the second |
 | 5 | Chignolin π_F > 0.85 | 0.88 | **held** |
 
@@ -382,5 +400,48 @@ longer, so its RMSF drops. The ATLAS compounding result (stable folded
 chains) does not transfer to fast folders.
 
 **Limits.** One checkpoint per system; 8–16 starts; a single 1 µs per start
-and seed. Only paired differences with intervals are claimed. Bond RMS has
-no interval.
+and seed. Only paired differences with intervals are claimed.
+
+## Stratified swarm: pre-registration (2026-12-10)
+
+Written before any swarm rollout was run. The smoke test (1 start per state,
+4 steps, in the scratchpad) was used only to check the code.
+
+**Why.** The 1 µs sets start from only 8–16 frames, so their intervals are
+limited by how few starts there are, and the paired MD can't estimate
+anything. A swarm started evenly over the states measures transition
+statistics everywhere, and gives MD a matched control.
+
+**Design.** `examples/msm_swarm.py`:
+* **Starts.** 3 MD frames drawn at random (seed 0) from each of the 200
+  microstates of `runs/msm/<system>/`, among frames with one step of history
+  and 500 ns of MD after them. That is about 600 starts per system.
+* **Model swarm.** From each start, 100 × 5 ns = 500 ns from the real
+  two-frame history. Same checkpoints as above; seed 0 (+ shard index).
+* **MD swarm (control).** The real 500 ns after the same starts, at 5 ns.
+* **Estimation.** Lags 50 and 200 ns, **primary 200 ns**: sliding counts,
+  reversible MLE, the MD's folded PCCA+ set, two-state reading.
+* **Intervals.** 95% bootstrap over start microstates; one resample is
+  applied to both swarms. Times are compared as the ratio model/MD-swarm,
+  populations as the difference.
+* **Per state.** The probability of being in the other PCCA+ set one lag
+  later, for each start microstate.
+
+**Predictions** (primary lag 200 ns):
+
+0. **Control.** The MD swarm's t2 interval contains the full-MD t2 on all
+   three systems (0.42, 3.7, 17.9 µs). If this fails, the design is biased,
+   and model results are read only against the MD swarm.
+1. **Crossings too fast, now resolved.** Model/MD-swarm t2 ratio interval
+   below 1 on all three.
+2. **Chignolin.** τ_fold ratio interval below 1; τ_unfold ratio interval
+   contains 1.
+3. **BBA.** τ_unfold ratio interval below 1.
+4. **NuG2.** τ_fold ratio interval below 1.
+5. **Where the crossings are.** Per start state, the excess one-lag crossing
+   probability (model − MD swarm), averaged over states:
+   * Chignolin and NuG2: larger from unfolded states than from folded states;
+   * BBA: larger from folded states.
+   Over states, the model's crossing probabilities correlate with the MD
+   swarm's at r > 0.5: the barrier is in the right place, it is just too
+   low.

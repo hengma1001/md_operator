@@ -178,7 +178,7 @@ def main() -> None:
             "rmsf_scale_per_set": (set_rmsf.mean(1) / md_rmsf.mean()).tolist(),
             "rmsf_pearson_pooled_all": float(np.corrcoef(md_rmsf, pooled_all)[0, 1]),
             "rmsf_scale_pooled_all": float(pooled_all.mean() / md_rmsf.mean()),
-            "drift_rmsd_A": drift.tolist(), "final_bond_rms_A": float(res.bond_drift[-1].mean()),
+            "drift_rmsd_A": drift.tolist(), "final_bond_rms_A": float(res.bond_drift[:, -1].mean()),  # [R, steps]: last step, all replicas
             "md_step_A": [s["md_step_A"] for s in steps], "model_step_A": [s["model_step_A"] for s in steps],
             "md_bond_rms_A": bonds["md_bond_rms_A"], "model_bond_rms_A": bonds["model_bond_rms_A"],
             "md_contact_A": clash["md_worst_contact_A"], "model_contact_A": clash["model_worst_contact_A"],

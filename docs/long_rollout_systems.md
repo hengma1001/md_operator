@@ -98,7 +98,9 @@ at every Chignolin checkpoint and with both training recipes.
 | frames inside MD's 1st–99th percentile band | 98.8% | — | — | — | — |
 
 Quantiles (5/25/50/75/95%): MD blocks 1.18/1.70/2.69/8.60/11.96 Å, model
-1.19/1.66/2.48/8.20/11.13 Å. Bond RMS at the end 0.15–0.19 Å, as before. No
+1.19/1.66/2.48/8.20/11.13 Å. Bond RMS at the end 0.15–0.19 Å, as before (corrected 2026-12-10: per seed
+that was the last start's step-averaged value; the final step over all 48
+trajectories is 0.177 Å, see [`msm.md`](msm.md)). No
 drift: 4.84 Å over the first 50 ns, 4.70 Å after.
 
 **The model stays in the basin it starts in, with two exceptions.**

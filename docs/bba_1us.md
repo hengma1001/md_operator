@@ -42,7 +42,9 @@ trajectories (model) or starts (paired MD).
 
 Quantiles (5/25/50/75/95%) of CA-RMSD: MD tail 2.70/5.62/7.59/8.80/10.54 Å,
 model 2.79/5.88/7.77/9.02/10.83 Å. Bond RMS at the end of the rollouts
-0.175 Å, the same as this checkpoint's earlier figure. No drift: mean RMSD
+0.175 Å, the same as this checkpoint's earlier figure. (Corrected 2026-12-10:
+that field was the last start's step-averaged value; the final step over all
+24 trajectories is 0.173 Å. See [`msm.md`](msm.md).) No drift: mean RMSD
 over the first 50 ns 7.27 Å, after it 7.37 Å.
 
 **The equilibrium matches.** Over a microsecond the model lands in the same
