@@ -2,9 +2,12 @@
 
     /nfs/lambda_stor_01/homes/heng.ma/mamba/envs/md/bin/python examples/plot_msm.py            # 5 ns steps
     /nfs/lambda_stor_01/homes/heng.ma/mamba/envs/md/bin/python examples/plot_msm.py --step 1   # 1 ns steps
+    /nfs/lambda_stor_01/homes/heng.ma/mamba/envs/md/bin/python examples/plot_msm.py --step both
 
 Reads ``runs/msm/<system>/{its.npz, summary.json, model_<system>_1us[_1ns].json}``;
-writes ``docs/figures/msm_fast_folders[_1ns].png``. Needs only numpy and matplotlib
+writes ``docs/figures/msm_fast_folders[_1ns|_steps].png``. With ``both``, the two
+model sets share the model colour and differ by marker: 5 ns open circles,
+1 ns filled diamonds. Needs only numpy and matplotlib
 (the project .venv has no matplotlib).
 """
 
@@ -24,9 +27,12 @@ LAG = "200.0"
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--step", type=int, choices=(5, 1), default=5, help="rollout step (ns)")
+    ap.add_argument("--step", choices=("5", "1", "both"), default="5", help="rollout step (ns)")
     step = ap.parse_args().step
-    suffix = "" if step == 5 else "_1ns"
+    suffix = {"5": "", "1": "_1ns", "both": "_steps"}[step]
+    # (file suffix, legend label, marker, filled)
+    sets = {"5": [("", "model, 5 ns steps", "o", True)], "1": [("_1ns", "model, 1 ns steps", "o", True)],
+            "both": [("", "model, 5 ns steps", "o", False), ("_1ns", "model, 1 ns steps", "D", True)]}[step]
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "axes.edgecolor": MUTED,
                          "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED})
     fig, axes = plt.subplots(2, 3, figsize=(12, 6.4), facecolor="white")
@@ -34,7 +40,7 @@ def main() -> None:
         d = Path("runs/msm") / s
         its = np.load(d / "its.npz")
         md_sum = json.loads((d / "summary.json").read_text())["msm"]
-        model = json.loads((d / f"model_{s}_1us{suffix}.json").read_text())["lags"][LAG]
+        models = [json.loads((d / f"model_{s}_1us{f}.json").read_text())["lags"][LAG] for f, *_ in sets]
 
         ax = axes[0, c]
         lags = its["lags_ns"]
@@ -57,14 +63,17 @@ def main() -> None:
         ax = axes[1, c]
         keys = [("tau_fold_us", "τ fold"), ("tau_unfold_us", "τ unfold"), ("t2_us", "relaxation t2")]
         y = np.arange(len(keys))
+        offs = np.linspace(-0.14, 0.14, 1 + len(sets)) * (1 if len(sets) == 1 else 1.5)
         for k, (key, _) in enumerate(keys):
-            for off, val, ci, col in ((-0.14, md_sum[key], md_sum["ci_block"][key], MD_C),
-                                      (0.14, model["model"][key], model["model_ci"][key], MODEL_C)):
+            rows = [(offs[0], md_sum[key], md_sum["ci_block"][key], MD_C, "o", True)]
+            rows += [(o, m["model"][key], m["model_ci"][key], MODEL_C, mk, fill)
+                     for o, m, (_, _, mk, fill) in zip(offs[1:], models, sets)]
+            for off, val, ci, col, mk, fill in rows:
                 lo, hi = min(ci[0], val), max(ci[1], val)  # point can sit outside a skewed bootstrap
                 ax.plot([lo, hi], [k + off] * 2, color=col, lw=2, solid_capstyle="round")
-                ax.plot(val, k + off, "o", color=col, ms=7, mec="white", mew=1.5)
+                ax.plot(val, k + off, mk, color=col, ms=7 if mk == "o" else 7.5, mew=1.5,
+                        mec="white" if fill else col, mfc=col if fill else "white")
         ax.set_yticks(y, [n for _, n in keys])
-        ax.invert_yaxis()
         ax.set_xscale("log")
         ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
         ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
@@ -72,12 +81,15 @@ def main() -> None:
         ax.set_xlabel("µs (95% interval)")
         ax.grid(axis="x", color=GRID, lw=0.6)
         ax.set_title(f"{label}: MSM at 200 ns lag", loc="left", fontsize=10, color=INK)
+        ax.set_ylim(len(keys) - 0.5, -0.5)
     for ax in axes.flat:
         for sp in ("top", "right"):
             ax.spines[sp].set_visible(False)
-    handles = [plt.Line2D([], [], color=MD_C, marker="o", lw=2, label="MD (full trajectory)"),
-               plt.Line2D([], [], color=MODEL_C, marker="o", lw=2, label=f"model (1 µs rollouts, {step} ns steps)")]
-    fig.legend(handles=handles, loc="lower center", ncol=2, frameon=False, fontsize=9)
+    handles = [plt.Line2D([], [], color=MD_C, marker="o", lw=2, label="MD (full trajectory)")]
+    handles += [plt.Line2D([], [], color=MODEL_C, marker=mk, ms=7, lw=2, mew=1.5, mfc=MODEL_C if fill else "white",
+                           mec="white" if fill else MODEL_C, label=f"{lab} (1 µs rollouts)")
+                for _, lab, mk, fill in sets]
+    fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False, fontsize=9)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     out = Path(f"docs/figures/msm_fast_folders{suffix}.png")
     fig.savefig(out, dpi=160)
