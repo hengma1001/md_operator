@@ -346,6 +346,10 @@ and NuG2 and fell on BBA. The profile shape doesn't change.
 
 ### MSM kinetics (200 ns lag; model point estimate, then the 1 ns − 5 ns paired difference)
 
+![MD implied timescales; folding and unfolding times, MD vs model at 1 ns steps](figures/msm_fast_folders_1ns.png)
+
+Same layout as the 5 ns figure above (`examples/plot_msm.py --step 1`); the top row (MD) is identical.
+
 | | MD (full) | 5 ns model | 1 ns model | 1 ns − 5 ns |
 |---|---|---|---|---|
 | **Chignolin** t2 | 0.42 µs | 0.16 | 0.18 | +0.03 [−0.15, +0.09] |

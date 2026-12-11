@@ -1,17 +1,20 @@
 """Figure for docs/msm.md: MD implied timescales, and folding / unfolding times of MD vs model.
 
-    /nfs/lambda_stor_01/homes/heng.ma/mamba/envs/md/bin/python examples/plot_msm.py
+    /nfs/lambda_stor_01/homes/heng.ma/mamba/envs/md/bin/python examples/plot_msm.py            # 5 ns steps
+    /nfs/lambda_stor_01/homes/heng.ma/mamba/envs/md/bin/python examples/plot_msm.py --step 1   # 1 ns steps
 
-Reads ``runs/msm/<system>/{its.npz, summary.json, model_<system>_1us.json}``;
-writes ``docs/figures/msm_fast_folders.png``. Needs only numpy and matplotlib
+Reads ``runs/msm/<system>/{its.npz, summary.json, model_<system>_1us[_1ns].json}``;
+writes ``docs/figures/msm_fast_folders[_1ns].png``. Needs only numpy and matplotlib
 (the project .venv has no matplotlib).
 """
 
+import argparse
 import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
 MD_C, MODEL_C = "#3A78B8", "#C9692A"  # same validated pair as plot_long_rollout.py
 INK, MUTED, GRID = "#1F1F1E", "#6B6A66", "#E6E4DF"
@@ -20,6 +23,10 @@ LAG = "200.0"
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--step", type=int, choices=(5, 1), default=5, help="rollout step (ns)")
+    step = ap.parse_args().step
+    suffix = "" if step == 5 else "_1ns"
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "axes.edgecolor": MUTED,
                          "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED})
     fig, axes = plt.subplots(2, 3, figsize=(12, 6.4), facecolor="white")
@@ -27,7 +34,7 @@ def main() -> None:
         d = Path("runs/msm") / s
         its = np.load(d / "its.npz")
         md_sum = json.loads((d / "summary.json").read_text())["msm"]
-        model = json.loads((d / f"model_{s}_1us.json").read_text())["lags"][LAG]
+        model = json.loads((d / f"model_{s}_1us{suffix}.json").read_text())["lags"][LAG]
 
         ax = axes[0, c]
         lags = its["lags_ns"]
@@ -59,18 +66,20 @@ def main() -> None:
         ax.set_yticks(y, [n for _, n in keys])
         ax.invert_yaxis()
         ax.set_xscale("log")
+        ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+        ax.xaxis.set_minor_formatter(NullFormatter())  # minor labels collide on narrow ranges
         ax.set_xlabel("µs (95% interval)")
         ax.grid(axis="x", color=GRID, lw=0.6)
         ax.set_title(f"{label}: MSM at 200 ns lag", loc="left", fontsize=10, color=INK)
-        if c == 0:
-            ax.plot([], [], "o-", color=MD_C, label="MD (full trajectory)")
-            ax.plot([], [], "o-", color=MODEL_C, label="model (1 µs rollouts)")
-            ax.legend(frameon=False, loc="lower right", fontsize=8)
     for ax in axes.flat:
         for sp in ("top", "right"):
             ax.spines[sp].set_visible(False)
-    fig.tight_layout()
-    out = Path("docs/figures/msm_fast_folders.png")
+    handles = [plt.Line2D([], [], color=MD_C, marker="o", lw=2, label="MD (full trajectory)"),
+               plt.Line2D([], [], color=MODEL_C, marker="o", lw=2, label=f"model (1 µs rollouts, {step} ns steps)")]
+    fig.legend(handles=handles, loc="lower center", ncol=2, frameon=False, fontsize=9)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    out = Path(f"docs/figures/msm_fast_folders{suffix}.png")
     fig.savefig(out, dpi=160)
     print(out)
 
