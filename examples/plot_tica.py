@@ -1,0 +1,131 @@
+"""TICA landscapes of the fast folders: MD free energy, what the ICs mean, and where the model goes.
+
+    # 1. project model rollouts onto the MSM's TICA (project .venv: needs deeptime, mdtraj)
+    PYTHONPATH=examples .venv/bin/python examples/plot_tica.py project
+    # 2. plot (mamba env md: matplotlib)
+    /nfs/lambda_stor_01/homes/heng.ma/mamba/envs/md/bin/python examples/plot_tica.py plot
+
+Coordinates are the 2 kinetic-map ICs of ``build_msm.py`` (inverse C-alpha
+distances, TICA lag 5 ns), fitted on the whole MD trajectory. Rows:
+
+1. MD free energy -ln p(IC1, IC2) in kT, with the 200 microstate centres
+   marked by PCCA+ set (folded filled, unfolded open);
+2. MD mean C-alpha RMSD to native per bin -- which direction is folding;
+3. model, 5 ns steps (``runs/<system>_1us``), and
+4. model, 1 ns steps (``runs/<system>_1us_1ns``): free energy of the frames
+   the 1 us rollouts visited, over MD's contours. These rollouts start from
+   8-16 frames, so their density is not an equilibrium estimate (see
+   ``msm_swarm.py`` for the stratified one).
+
+``project`` writes ``runs/msm/<system>/tica_model.npz``; ``plot`` writes
+``docs/figures/tica_fast_folders.png``.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+
+SYSTEMS = [("cln025", "Chignolin"), ("bba", "BBA"), ("nug2", "NuG2")]
+SETS = [("1us", "model, 5 ns steps"), ("1us_1ns", "model, 1 ns steps")]
+
+
+def project() -> None:
+    import warnings
+
+    import mdtraj as md
+
+    import build_msm
+
+    warnings.filterwarnings("ignore", category=UserWarning)
+    for s, _ in SYSTEMS:
+        feat = build_msm.load(Path("runs/msm") / s / "featurizer.pkl")
+        ca, _ = build_msm.ca_indices(s)
+        out = {"centers": feat.centers[:, :2]}
+        for tag, _ in SETS:
+            ys = []
+            for sd in sorted(Path(f"runs/{s}_{tag}").glob("seed*")):
+                top = md.load(str(sd / "topology_heavy.pdb")).topology
+                for f in sorted(sd.glob("model_start*.xtc")):
+                    ys.append(feat.tics(md.load(str(f), top=top).xyz[:, ca] * 10.0)[:, :2])
+            out[tag] = np.concatenate(ys).astype(np.float32)
+            print(s, tag, out[tag].shape, flush=True)
+        np.savez(Path("runs/msm") / s / "tica_model.npz", **out)
+
+
+def free_energy(y: np.ndarray, edges) -> np.ndarray:
+    h, _, _ = np.histogram2d(y[:, 0], y[:, 1], bins=edges)
+    p = h / h.sum()
+    with np.errstate(divide="ignore"):
+        f = -np.log(p)
+    return (f - f[np.isfinite(f)].min()).T  # [y, x] for imshow/contour
+
+
+def plot() -> None:
+    import matplotlib.pyplot as plt
+
+    INK, MUTED = "#1F1F1E", "#6B6A66"
+    plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "axes.edgecolor": MUTED,
+                         "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED})
+    fig, axes = plt.subplots(4, 3, figsize=(12, 14.5), facecolor="white")
+    fmax = 8.0
+    for c, (s, label) in enumerate(SYSTEMS):
+        d = Path("runs/msm") / s
+        y = np.load(d / "tics.npy")
+        rmsd = np.load(d / "rmsd.npy")
+        folded = np.load(d / "folded_set.npy")
+        m = np.load(d / "tica_model.npz")
+        allpts = np.concatenate([y] + [m[t] for t, _ in SETS])
+        lo, hi = np.percentile(allpts, 0.05, axis=0), np.percentile(allpts, 99.95, axis=0)
+        pad = 0.05 * (hi - lo)
+        edges = [np.linspace(lo[i] - pad[i], hi[i] + pad[i], 81) for i in range(2)]
+        ext = [edges[0][0], edges[0][-1], edges[1][0], edges[1][-1]]
+        xc = 0.5 * (edges[0][1:] + edges[0][:-1])
+        yc = 0.5 * (edges[1][1:] + edges[1][:-1])
+        f_md = free_energy(y, edges)
+
+        ax = axes[0, c]
+        im = ax.imshow(np.clip(f_md, 0, fmax), origin="lower", extent=ext, aspect="auto", cmap="Blues_r",
+                       vmin=0, vmax=fmax)
+        cen = m["centers"]
+        isf = np.isin(np.arange(len(cen)), folded)
+        ax.scatter(cen[~isf, 0], cen[~isf, 1], s=9, facecolors="none", edgecolors=INK, lw=0.6, label="unfolded set")
+        ax.scatter(cen[isf, 0], cen[isf, 1], s=9, color="#C9692A", lw=0, label="folded set")
+        ax.set_title(f"{label}: MD free energy", loc="left", fontsize=10, color=INK)
+        if c == 0:
+            ax.legend(frameon=False, fontsize=7.5, loc="best", title="microstate centres", title_fontsize=7.5)
+        fig.colorbar(im, ax=ax, label="kT", shrink=0.85)
+
+        ax = axes[1, c]
+        sums, _, _ = np.histogram2d(y[:, 0], y[:, 1], bins=edges, weights=rmsd)
+        cnt, _, _ = np.histogram2d(y[:, 0], y[:, 1], bins=edges)
+        with np.errstate(invalid="ignore"):
+            mr = (sums / cnt).T
+        im = ax.imshow(mr, origin="lower", extent=ext, aspect="auto", cmap="Greens_r",
+                       vmin=0, vmax=np.nanpercentile(mr, 98))
+        ax.set_title(f"{label}: MD mean Cα-RMSD", loc="left", fontsize=10, color=INK)
+        fig.colorbar(im, ax=ax, label="Å to native", shrink=0.85)
+
+        for r, (tag, name) in enumerate(SETS, start=2):
+            ax = axes[r, c]
+            im = ax.imshow(np.clip(free_energy(m[tag], edges), 0, fmax), origin="lower", extent=ext,
+                           aspect="auto", cmap="Blues_r", vmin=0, vmax=fmax)
+            ax.contour(xc, yc, np.where(np.isfinite(f_md), f_md, fmax + 1), levels=[1, 3, 5, 7],
+                       colors=INK, linewidths=0.6, alpha=0.7)
+            ax.set_title(f"{label}: {name}", loc="left", fontsize=10, color=INK)
+            ax.text(0.02, 0.02, f"{len(m[tag]):,} frames; lines: MD 1/3/5/7 kT", transform=ax.transAxes,
+                    fontsize=7.5, color=MUTED)
+            fig.colorbar(im, ax=ax, label="kT", shrink=0.85)
+        for r in range(4):
+            axes[r, c].set_xlabel("IC1")
+            axes[r, c].set_ylabel("IC2")
+    fig.tight_layout()
+    out = Path("docs/figures/tica_fast_folders.png")
+    fig.savefig(out, dpi=150)
+    print(out)
+
+
+if __name__ == "__main__":
+    {"project": project, "plot": plot}[sys.argv[1]]()

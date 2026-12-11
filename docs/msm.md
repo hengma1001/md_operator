@@ -77,6 +77,41 @@ slowest relaxation.
   are wide because the trajectories hold ~15 (BBA) and ~10 (NuG2) folding
   events.
 
+## TICA landscapes
+
+![TICA free energy, RMSD map and model density for the three fast folders](figures/tica_fast_folders.png)
+
+`examples/plot_tica.py`. The axes are the 2 kinetic-map ICs the MSMs are
+built on. Rows:
+1. MD free energy, with the microstate centres marked by PCCA+ set;
+2. MD mean Cα-RMSD per bin;
+3. frames visited by the 1 µs model rollouts at 5 ns steps;
+4. the same at 1 ns steps.
+
+Rows 3 and 4 are drawn over the MD's contours at 1, 3, 5 and 7 kT. They
+start from 8–16 frames, so they show coverage, not an equilibrium. The
+stratified swarm is the equilibrium test.
+
+* **IC1 is folding on all three systems.** The folded basin is at
+  low IC1 for Chignolin and BBA, and at high IC1 for NuG2.
+* **BBA has a second unfolded direction**, along IC2 at high IC1. Its folded
+  states are a long, shallow arm, not a deep basin, which is why π_F (0.26)
+  is so much larger than the fraction below 2.5 Å (4%).
+* **NuG2's island at IC2 ≈ 4 is a one-way event at the end of the
+  trajectory.**
+  * Its right half is 13.5 µs at a median RMSD of 3.1 Å, a near-native
+    state distinct from the folded basin. It appears only in frames
+    356k–370k (the last 14 µs) and never returns.
+  * None of its 23 microstates is in the 200 ns connected set (177 of 200
+    states), so the MSM ignores it.
+  * It is the "~300 µs process" that higher-dimensional TICA finds.
+  * The left half (3.3 µs, 10.9 Å) is unfolded and partly connected.
+* **The model stays inside MD's landscape.**
+  * Chignolin and NuG2: both step sizes stay within MD's 7 kT contour and
+    fill both basins. Neither set visits the NuG2 island; no start was there.
+  * BBA: the 1 ns set sits more in the folded arm (low IC1) than the 5 ns
+    set does, as its over-folding (8.8% vs 3.0%) says.
+
 ## Model rollouts on these states: pre-registration
 
 Written before projecting any model frame.
