@@ -480,3 +480,89 @@ statistics everywhere, and gives MD a matched control.
    Over states, the model's crossing probabilities correlate with the MD
    swarm's at r > 0.5: the barrier is in the right place, it is just too
    low.
+
+## Stratified swarm: results (2026-12-10)
+
+![Swarm: per-state crossing, excess crossing on the TICA map, kinetics ratios](figures/msm_swarm.png)
+
+`examples/msm_swarm.py`, outputs `runs/msm_swarm/<system>/summary.json`;
+figure `examples/plot_swarm.py`.
+* Each system: 600 starts (3 in each of 200 microstates), 500 ns at 5 ns
+  steps.
+* Wall time on two GPUs: 11 min (Chignolin), 15 min (BBA), 27 min (NuG2).
+* Final bond RMS: 0.086, 0.174 and 0.200 Å.
+* Lag 200 ns. Intervals: 95%, 300 bootstraps over start states, one resample
+  applied to both swarms.
+
+| | Chignolin | BBA | NuG2 |
+|---|---|---|---|
+| t2, full MD | 0.42 µs | 3.7 µs | 17.9 µs |
+| t2, MD swarm | 0.43 [0.38, 0.49] | 2.2 [1.7, 3.6] | 15.5 [8.4, 35.7] |
+| t2, model swarm | 0.13 [0.11, 0.15] | 0.44 [0.37, 0.57] | 5.1 [3.8, 7.4] |
+| **t2 ratio model / MD swarm** | **0.30** [0.26, 0.37] | **0.20** [0.12, 0.28] | **0.33** [0.15, 0.61] |
+| **τ_fold ratio** | **0.26** [0.22, 0.32] | **0.25** [0.11, 0.39] | **0.075** [0.024, 0.15] |
+| τ_unfold ratio | 0.76 [0.54, 1.06] | **0.19** [0.11, 0.28] | 3.2 [0.83, 11.1] |
+| π_F: full MD / MD swarm / model | 0.79 / 0.77 / 0.91 | 0.27 / 0.13 / 0.10 | 0.56 / 0.21 / 0.92 |
+| P(cross in 200 ns), folded-set starts: MD swarm → model | 0.15 → 0.08 | 0.15 → 0.41 | 0.05 → 0.07 |
+| P(cross in 200 ns), unfolded-set starts: MD swarm → model | 0.32 → 0.73 | 0.03 → 0.05 | 0.010 → 0.070 |
+| per-state crossing, r model vs MD swarm | 0.59 | 0.71 | 0.50 |
+
+Bold: interval excludes 1.
+
+### Verdicts
+
+| # | prediction | result | verdict |
+|---|---|---|---|
+| 0 | MD-swarm t2 interval contains full-MD t2 | Chignolin 0.43 [0.38, 0.49] vs 0.42; NuG2 15.5 [8.4, 35.7] vs 17.9; BBA 2.2 [1.7, 3.6] vs 3.7 | **held** on Chignolin and NuG2, **missed** on BBA (just outside). Also, populations are biased: see below |
+| 1 | t2 ratio interval below 1 on all three | 0.30, 0.20, 0.33, all excluding 1 | **held** |
+| 2 | Chignolin τ_fold ratio < 1; τ_unfold ratio contains 1 | 0.26 [0.22, 0.32]; 0.76 [0.54, 1.06] | **held** |
+| 3 | BBA τ_unfold ratio < 1 | 0.19 [0.11, 0.28] | **held** |
+| 4 | NuG2 τ_fold ratio < 1 | 0.075 [0.024, 0.15] | **held** |
+| 5 | excess crossing larger from unfolded states (Chignolin, NuG2) / folded (BBA); per-state r > 0.5 | excess from unfolded vs folded starts: Chignolin +0.41 vs −0.06, NuG2 +0.06 vs +0.02, BBA +0.02 vs +0.27; r 0.59, 0.71, 0.50 | **held**; NuG2's r = 0.502 only just |
+
+### Reading
+
+**The 1 µs results hold with state-resolved intervals.** The model's slowest
+relaxation is 3–5× too fast on all three systems:
+* **Chignolin** folds 4× too fast and unfolds at about MD's rate.
+* **BBA** folds 4× and unfolds 5× too fast.
+* **NuG2** folds 13× too fast.
+
+**The barrier is in the right place but too low, on the side that matters
+for each system.** Per start state, the model's crossing probabilities track
+MD's (r 0.50–0.71). The excess is concentrated in one set:
+* **Chignolin:** unfolded states commit to the folded set within 200 ns
+  73% of the time, against 32% in MD. Folded states cross *less* than in
+  MD (0.08 vs 0.15); the intermediates at IC1 ≈ 0–1 stay folded.
+* **BBA:** folded-arm states leave 41% of the time against 15%.
+* **NuG2:** unfolded states cross 7× as often (0.070 vs 0.010).
+
+**NuG2's folded state is over-stabilized from both sides.** Part of NuG2's
+excess comes from the end-of-trajectory island (36 states, 108 starts).
+There the model relaxes to the folded basin, which MD never does in its
+last 14 µs. Re-estimated without those starts:
+* τ_fold ratio 0.069 [0.017, 0.16], unchanged;
+* τ_unfold ratio 6.8 [1.8, 36], now resolved: the model unfolds NuG2 too
+  *slowly*;
+* π_F 0.96 against 0.20 for the MD swarm.
+
+The 1 µs result (τ_unfold ≈ MD) came from only 16 starts.
+
+**The swarm's populations are biased; its kinetics mostly are not.** The MD
+swarm reproduces the full-MD t2 on Chignolin and NuG2 and comes close on BBA.
+Its populations, though, are far below the full MD's:
+* BBA π_F 0.13 against 0.27;
+* NuG2 0.21 against 0.56.
+
+This is the known bias of reversible MLE on short, non-equilibrium
+trajectories when the discretization is coarse: the 500 ns swarm
+trajectories are much shorter than BBA's and NuG2's folding times. The
+model and MD swarms share this bias, because they have the same starts,
+length and estimator. So the model/MD-swarm ratios are the comparison; the
+swarm's absolute populations are not equilibrium estimates.
+
+**Limits.**
+* One checkpoint per system; 5 ns steps only.
+* The swarm starts include training frames: the MSM spans the whole
+  trajectory, and the models trained on most of it.
+* The bias above keeps the swarm's π_F from being read as an equilibrium.
