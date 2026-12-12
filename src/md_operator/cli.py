@@ -114,6 +114,8 @@ def _build_atlas_sources(spec: dict):
     cost), then ``val_chains`` of the rest are held out *by chain*, all runs of a
     held-out chain together, chosen by a seeded permutation so the split is
     reproducible and recorded in ``<out_dir>/atlas_split.json`` by the caller.
+    ``val_list`` (a file of names) replaces the permutation with a fixed list.
+    Any directory written in this manifest format works (``prepare_msr_cath2.py``).
     """
     import numpy as np
 
@@ -123,10 +125,21 @@ def _build_atlas_sources(spec: dict):
     manifest = json.loads((Path(spec["prepared_dir"]) / "manifest.json").read_text(encoding="utf-8"))
     chains = [c for c in manifest["chains"]
               if int(spec.get("min_residues", 0)) <= c["n_residues"] <= int(spec.get("max_residues", 10**9))]
-    order = np.random.default_rng(int(spec.get("seed", 0))).permutation(len(chains))
-    n_val = int(spec.get("val_chains", 0))
-    val_chains = [chains[i] for i in order[:n_val]]
-    train_chains = [chains[i] for i in order[n_val:]]
+    if spec.get("val_list"):
+        # an explicit held-out list (first token per line, '#' comments), e.g. to
+        # share a split with another package; every listed name must be present
+        names = {ln.split()[0] for ln in Path(spec["val_list"]).read_text(encoding="utf-8").splitlines()
+                 if ln.strip() and not ln.startswith("#")}
+        missing = names - {c["name"] for c in chains}
+        if missing:
+            raise ValueError(f"val_list names not in the manifest (or outside the length bounds): {sorted(missing)}")
+        val_chains = [c for c in chains if c["name"] in names]
+        train_chains = [c for c in chains if c["name"] not in names]
+    else:
+        order = np.random.default_rng(int(spec.get("seed", 0))).permutation(len(chains))
+        n_val = int(spec.get("val_chains", 0))
+        val_chains = [chains[i] for i in order[:n_val]]
+        train_chains = [chains[i] for i in order[n_val:]]
 
     def build(entries):
         sources = []

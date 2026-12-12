@@ -1,0 +1,54 @@
+# Copied from mol_ensemble_gen/splits/msr_cath2_val.txt (prepare_msr_cath2.py there, seed 20260903) so both
+# packages hold out the same 50 domains. Read by the atlas: block's val_list.
+# MSR_cath2 validation systems. The 'held' ones are CATH domains already in
+# val_496/test_60 -- forced here so mdCATH-trained checkpoints stay comparable.
+cath2_1d2nA02	held
+cath2_1dpuA00	random
+cath2_1gmuA01	random
+cath2_1iz6A02	held
+cath2_1o75A02	random
+cath2_1sxjC03	held
+cath2_1u0lA01	held
+cath2_1wz2A03	random
+cath2_1y88A02	random
+cath2_1z6nA00	random
+cath2_2a4vA01	random
+cath2_2b0pA00	random
+cath2_2de0X03	random
+cath2_2dhkA01	held
+cath2_2esnA03	held
+cath2_2f5tX01	random
+cath2_2h5nC00	random
+cath2_2hgkA01	held
+cath2_2j48A00	held
+cath2_2jt1A00	held
+cath2_2knaA01	held
+cath2_2l49B01	random
+cath2_2llvA00	held
+cath2_2my5A00	random
+cath2_2nsgA02	random
+cath2_2p0wB03	random
+cath2_2p5qA00	random
+cath2_2rm4A01	random
+cath2_2rnrB00	random
+cath2_2vxdA00	held
+cath2_2x3fA01	random
+cath2_2yxlA01	random
+cath2_2zahA02	random
+cath2_2zqeA00	random
+cath2_3balA01	held
+cath2_3l1pB02	random
+cath2_3lzcA02	random
+cath2_3o9zA02	random
+cath2_3qe9Y02	random
+cath2_3r4cA02	random
+cath2_3sftA00	held
+cath2_4fe9A03	held
+cath2_4h5fA02	random
+cath2_4ipaA02	random
+cath2_4qjbA02	random
+cath2_4tknA01	held
+cath2_5d1oA01	random
+cath2_5i2lA00	random
+cath2_5kztB02	random
+cath2_5xncA01	random

@@ -119,6 +119,8 @@ def main() -> None:
     parser.add_argument("--guidance-strength", type=float, default=0.0, help="steric guidance; 0 disables it")
     parser.add_argument("--guidance-steps", type=int, default=6)
     parser.add_argument("--guidance-min-dist", type=float, default=2.3)
+    parser.add_argument("--md-runs", type=int, default=None,
+                        help="score against the first N MD runs only (default all; MSR_cath2 has ~40)")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
@@ -149,7 +151,12 @@ def main() -> None:
         heavy = top.select("not element H")
         ca_set = set(top.select("name CA").tolist())
         ca = np.array([i for i, a in enumerate(heavy) if int(a) in ca_set])
-        runs = [np.load(r["path"], mmap_mode="r") for r in c["runs"]]
+        all_runs = [np.load(r["path"], mmap_mode="r") for r in c["runs"]]
+        runs = all_runs[: args.md_runs]
+        # MD self-agreement: RMSF of the next len(runs) runs, when the chain has them
+        nxt = all_runs[len(runs): 2 * len(runs)]
+        md_self = (rmsf(np.concatenate([np.asarray(r)[:, ca] for r in nxt]))
+                   if args.md_runs and len(nxt) == len(runs) else None)
         src = TrajectorySource(np.asarray(runs[0], dtype=np.float32), system, frame_interval_ps=c["frame_interval_ps"],
                                temperature_k=c["temperature_k"], name=name)
 
@@ -166,6 +173,10 @@ def main() -> None:
         # the old, mismatched figure, kept for comparison with earlier results
         pooled_all = rmsf(frames.reshape(-1, *frames.shape[2:]))
         drift = ca_rmsd(frames[:, -1], hist[:, -1].numpy()[:, ca])
+        # the same measure on MD: each scored run's frame at the rollout's end time vs its start frame
+        end = lag * (args.rollout_steps + 1)
+        md_drift = np.array([ca_rmsd(np.asarray(r[[end]])[:, ca], np.asarray(r[[lag]])[:, ca])[0]
+                             for r in runs if len(r) > end])
 
         steps = step_size_response(sampler, system, src, lags=[args.lag_short, args.lag_long], n_starts=args.lag_starts)
         bonds = bonded_geometry(sampler, system, src, lag=lag, n_starts=args.geom_starts)
@@ -176,9 +187,11 @@ def main() -> None:
             "md_rmsf_A": md_rmsf.tolist(), "model_rmsf_A": model_rmsf.tolist(),
             "rmsf_scale": float(model_rmsf.mean() / md_rmsf.mean()),
             "rmsf_scale_per_set": (set_rmsf.mean(1) / md_rmsf.mean()).tolist(),
+            "md_self_pearson": None if md_self is None else float(np.corrcoef(md_rmsf, md_self)[0, 1]),
+            "md_self_scale": None if md_self is None else float(md_self.mean() / md_rmsf.mean()),
             "rmsf_pearson_pooled_all": float(np.corrcoef(md_rmsf, pooled_all)[0, 1]),
             "rmsf_scale_pooled_all": float(pooled_all.mean() / md_rmsf.mean()),
-            "drift_rmsd_A": drift.tolist(), "final_bond_rms_A": float(res.bond_drift[:, -1].mean()),  # [R, steps]: last step, all replicas
+            "drift_rmsd_A": drift.tolist(), "md_drift_rmsd_A": md_drift.tolist(), "final_bond_rms_A": float(res.bond_drift[:, -1].mean()),  # [R, steps]: last step, all replicas
             "md_step_A": [s["md_step_A"] for s in steps], "model_step_A": [s["model_step_A"] for s in steps],
             "md_bond_rms_A": bonds["md_bond_rms_A"], "model_bond_rms_A": bonds["model_bond_rms_A"],
             "md_contact_A": clash["md_worst_contact_A"], "model_contact_A": clash["model_worst_contact_A"],
@@ -206,6 +219,12 @@ def main() -> None:
         "checkpoint": str(ckpt), "which": args.which, "n_chains": len(rows),
         "rmsf_pearson_median": float(np.median(pr)), "rmsf_pearson_median_ci": boot_ci(pr),
         "rmsf_pearson_mean": float(pr.mean()),
+        **({} if any(x["md_self_pearson"] is None for x in rows) else {
+            "md_self_pearson_median": float(np.median([x["md_self_pearson"] for x in rows])),
+            "md_self_pearson_median_ci": boot_ci([x["md_self_pearson"] for x in rows]),
+            "md_self_scale_median": float(np.median([x["md_self_scale"] for x in rows])),
+            "model_minus_md_self_pearson_median_ci": boot_ci([x["rmsf_pearson"] - x["md_self_pearson"] for x in rows]),
+        }),
         "rmsf_scale_median": float(np.median(sc)), "rmsf_scale_median_ci": boot_ci(sc),
         "rmsf_pearson_pooled_all_median": float(np.median([x["rmsf_pearson_pooled_all"] for x in rows])),
         "rmsf_scale_pooled_all_median": float(np.median([x["rmsf_scale_pooled_all"] for x in rows])),
@@ -218,10 +237,13 @@ def main() -> None:
         "model_contact_A": float(np.mean([x["model_contact_A"] for x in rows])),
         "md_contact_A": float(np.mean([x["md_contact_A"] for x in rows])),
         "drift_fraction": float((drift_all > DRIFT_A).mean()),
+        "md_drift_fraction": float(np.mean(np.concatenate([x["md_drift_rmsd_A"] for x in rows]) > DRIFT_A))
+        if any(len(x["md_drift_rmsd_A"]) for x in rows) else None,
         "model_frames_below_2p2_A": float(np.mean(np.concatenate([x["model_worst_A"] for x in rows]) < 2.2)),
         "md_frames_below_2p2_A": float(np.mean(np.concatenate([x["md_worst_A"] for x in rows]) < 2.2)),
         "rmsf_pooling": "sets of one replica per MD run, averaged",
         "rollout": {"replicas": args.replicas, "steps": args.rollout_steps, "lag_frames": args.rollout_lag},
+        "md_runs": args.md_runs,
         "guidance": guidance,
     }
     print(json.dumps(summary, indent=1))

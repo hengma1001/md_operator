@@ -1,0 +1,74 @@
+# A transferable MD operator on BioEmu's MSR_cath2: the ATLAS flow-matching recipe, from scratch.
+#
+#   python examples/prepare_msr_cath2.py /nfs/.../dataset/bioemu_cath/MSR_cath2 --out data/msr_cath2 --workers 48
+#   torchrun --standalone --nproc-per-node 4 -m md_operator.cli train examples/train_msr_cath2_flow_full.yaml --from-scratch
+#
+# MSR_cath2: 1,040 CATH domains (51-199 residues) with runs, ~40 x 1 us each,
+# amber ff99sb-ildn, 300 K, one frame per 10 ns -- 50x coarser than ATLAS's
+# 0.2 ns, 20x more simulated time per protein. Same file layout as ATLAS, so the
+# atlas: block reads the prepared manifest unchanged.
+#
+# Protocol, split and predictions: docs/msr_cath2_protocol.md.
+
+atlas:
+  prepared_dir: data/msr_cath2
+  # every domain fits (max 199 residues; ATLAS's cap was 300)
+  max_residues: 300
+  # the 50 domains mol_ensemble_gen holds out (16 of them sit in its mdCATH
+  # val_496/test_60), so the two packages' held-out sets are the same proteins
+  val_list: examples/msr_cath2_val.txt
+
+model:
+  target: displacement
+  # pooled superposed heavy-atom RMS displacement over the five log-spaced
+  # lags 1, 2, 5, 10, 25 frames (10-250 ns), data/msr_cath2/manifest.json:
+  # 2.04, 2.21, 2.45, 2.66, 2.99 A; pooled 2.49
+  sigma_data: 2.5
+  history_len: 2
+  lag_conditioning: true
+  lag_ref_ps: 50000.0          # 50 ns, the geometric mean of 10 and 250 ns
+  temperature_conditioning: false   # every run is 300 K
+  self_conditioning: true
+  superpose_window: true
+  learned_topology_conditioning: true
+  state_position_scale: 16.0
+  state_velocity_scale: 2.5
+
+window:
+  # 1 to 25 frames == 10 to 250 ns. A run has 101 frames; the widest window
+  # spans 2 x 25, leaving 51 start points.
+  lag_frames_min: 1
+  lag_frames_max: 25
+  lag_sampling: loguniform
+  history_spacing: lag
+
+loss:
+  # flow_full, as for ATLAS (docs/flow_ab_protocol.md)
+  weighting: velocity
+  time_dist: logitnormal_t
+  p_mean: 0.0
+  p_std: 1.0
+  self_cond_prob: 0.5
+  bond_weight: 0.05
+  semigroup_weight: 0.0
+
+train:
+  # 100k steps x 64 windows = 6.4M windows, as for ATLAS; about 3 passes over
+  # ~39k training runs' 51+ start points. ATLAS: 50k matched 100k on every
+  # endpoint, so the 50k checkpoint is scored too.
+  steps: 100000
+  batch_size: 64
+  lr: 1.0e-4
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 1000
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  num_workers: 4
+  log_every: 50
+  val_every: 2000
+  val_batches: 20
+  ckpt_every: 10000
+  out_dir: runs/msr_cath2_flowfull
+  seed: 0
+  device: cuda

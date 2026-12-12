@@ -1,0 +1,109 @@
+# MSR_cath2: a transferable operator at 10 ns frames
+
+Pre-registration, written 2026-12-11 before the training run was launched. The
+smoke tests (200 training steps; a 2-domain, 5-step eval of that checkpoint, in
+the scratchpad) checked only that the code runs.
+
+## Question
+
+Does the ATLAS recipe (`docs/atlas_protocol.md`) transfer to a dataset whose
+frames are 50× coarser, with 20× more simulated time per protein? On
+held-out CATH domains, does the operator reproduce MD's flexibility profile,
+step-size response and chemistry over microsecond rollouts?
+
+## Data
+
+BioEmu's MSR_cath2 set (Lewis et al., *Science* 2025), at
+`/nfs/.../dataset/bioemu_cath/MSR_cath2`; prepared by
+`examples/prepare_msr_cath2.py` into `data/msr_cath2/` (41 GB).
+
+| | |
+|---|---|
+| domains | 1,040 with runs (3 have none), 51–199 residues |
+| simulation | amber ff99sb-ildn, 300 K, **one frame per 10 ns**; ~40 runs × 1 µs (101 frames) per domain, each from a different start |
+| runs | 40,963 kept. 21 dropped: 19 with a time gap other than 10 ns (spliced segments), 2 with one frame |
+| time stamps | reset inside 36% of runs; the coordinates are continuous across a reset (reset step / median 10 ns step = 0.98, against 0.65 for a 300 ns gap). Frames are used in file order |
+| validation | the 50 domains `mol_ensemble_gen` holds out (`examples/msr_cath2_val.txt`; 16 are also in its mdCATH val/test sets), all runs: 1,995 |
+| training | 990 domains, 38,968 runs, 1.99M windows per epoch |
+| test | none set aside: MSR_cath2 is the training source here. ATLAS's 82-chain test split stays unopened |
+
+Superposed heavy-atom RMS displacement, pooled over domains: 2.04, 2.21, 2.45,
+2.66 and 2.99 Å at 10, 20, 50, 100 and 250 ns. Most of the motion has already
+happened by the first frame. MD's step-size ratio from 10 to 250 ns is only
+1.39, against ATLAS's ~2.3 from 0.2 to 20 ns, so the lag fraction will be
+noisier.
+
+## Model and recipe
+
+`examples/train_msr_cath2_flow_full.yaml`: ATLAS's flow_full recipe with three
+changes forced by the data.
+* Lags are 1–25 frames (10–250 ns), log-uniform, with history spaced at the
+  lag. `lag_ref_ps` is 50 ns, their geometric mean.
+* `sigma_data` and `state_velocity_scale` are 2.5 Å (the pooled displacement
+  above; ATLAS 2.8).
+* The held-out list is fixed instead of drawn by permutation (new `val_list`
+  key in the `atlas:` block).
+
+Everything else is as for ATLAS:
+* from scratch, learned topology tokens, no temperature conditioning;
+* velocity weighting, logit-normal t, bond weight 0.05;
+* 100k steps, global batch 64 (16 per rank on 4 GPUs), lr 1e-4, EMA 0.999,
+  bf16;
+* one seed (0).
+
+Smoke run: 0.30 s per step on 4 H100 NVL, so about 8–9 h for 100k steps.
+
+## Endpoints, on the 50 validation domains
+
+`examples/eval_atlas.py --prepared-dir data/msr_cath2 --md-runs 3 --replicas 9
+--rollout-lag 1 --rollout-steps 99 --lag-short 1 --lag-long 25
+--guidance-strength 0.05`, at the 50k and final checkpoints.
+
+* **Rollouts.** 9 replicas per domain, 99 steps of 10 ns (1 µs, the length of
+  an MD run), started from the first two frames of MD runs 1–3 (3 replicas
+  each). Sampling-time steric guidance is on (ATLAS Amendment 1 settings).
+* **RMSF.** MD RMSF pools runs 1–3. The model's is pooled in sets of one
+  replica per run and averaged (ATLAS Amendment 3).
+* **MD self-agreement** (new `--md-runs` option). RMSF of runs 4–6 against
+  runs 1–3, the same trajectory count, from independent starts.
+* **MD drift** (new). For each scored run, CA-RMSD between its frame at the
+  rollout's end time and its start frame.
+* Everything is bootstrapped over domains.
+
+MD references, computed before training (no model output involved):
+
+| | value |
+|---|---|
+| MD self-agreement, RMSF Pearson r, median | 0.933 [0.899, 0.949] (10th percentile 0.80) |
+| MD self RMSF scale, median | 1.00 [0.94, 1.10] |
+| MD runs with drift > 10 Å at 1 µs | 0 of 150 (median 2.5 Å, 95th percentile 5.3 Å) |
+| MD step ratio 250 ns / 10 ns | 1.39 |
+
+## Predictions (final checkpoint unless stated)
+
+1. **Transfer gap.** The fixed-noise validation error is within 10% of the
+   training error (ATLAS 9.1%).
+2. **RMSF profile.** Median Pearson r is 0.85–0.93. It sits below MD
+   self-agreement by 0–0.08: the paired model − MD-self median difference has
+   its point estimate in [−0.08, 0].
+3. **RMSF scale.** The median model/MD scale is 0.9–1.15. ATLAS measured 1.11
+   at 5 ns steps and 1.22 at 1 ns; fewer, longer steps gave less excess.
+4. **Lag fraction, 10 → 250 ns.** 40–90% (ATLAS 60% over 0.2 → 20 ns). The
+   interval will be wide because MD's ratio is only 1.39.
+5. **Bonds.** Bond RMS ≤ 0.20 Å (ATLAS 0.12).
+6. **Stability.** ≤ 5% of replicas drift > 10 Å over 1 µs (MD: 0 of 150 runs).
+7. **Clashes, guided.** Mean closest non-bonded contact ≥ 2.1 Å.
+8. **Training length.** At 50k, the median RMSF r is within 0.02 of the
+   final checkpoint's (ATLAS: 50k matched 100k).
+
+Single seed: a miss or a hit within about 0.03 in r, or 10 points of lag
+fraction, is not read as a recipe effect.
+
+## Launch
+
+```
+CUDA_VISIBLE_DEVICES=0,1,2,7 torchrun --standalone --nproc-per-node 4 \
+    -m md_operator.cli train examples/train_msr_cath2_flow_full.yaml --from-scratch
+```
+
+Outputs go to `runs/msr_cath2_flowfull/`; the split is in `atlas_split.json`.
