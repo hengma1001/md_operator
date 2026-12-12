@@ -107,3 +107,63 @@ CUDA_VISIBLE_DEVICES=0,1,2,7 torchrun --standalone --nproc-per-node 4 \
 ```
 
 Outputs go to `runs/msr_cath2_flowfull/`; the split is in `atlas_split.json`.
+
+## Results (2026-12-12)
+
+The training run finished in 8.9 h (100k steps, 4 GPUs, no restarts). The
+evaluations used the pre-registered command. They were launched by hand
+because the automatic launch passed its flags as one string. Intervals are 95%
+bootstraps over the 50 domains unless stated. Single seed.
+
+| # | prediction | 50k | final (100k) | verdict |
+|---|---|---|---|---|
+| 1 | val loss within 10% of training | 3.6% above | 6.1% above [5.9, 6.2]* | **held** |
+| 2 | RMSF r median 0.85–0.93 | 0.890 [0.846, 0.922] | 0.898 [0.849, 0.933] | **held** |
+| 2 | model − MD-self median r in [−0.08, 0] | −0.043 | −0.036 [−0.080, +0.016] | **held** (point) |
+| 3 | RMSF scale median 0.9–1.15 | 1.30 [1.14, 1.42] | 1.19 [1.09, 1.28] | **missed** (MD self 1.00) |
+| 4 | lag fraction 10 → 250 ns, 40–90% | 53% [48, 60] | 60% [53, 68] | **held** |
+| 5 | bond RMS ≤ 0.20 Å | 0.161 Å | 0.168 Å [0.165, 0.171] (MD 0.043) | **held** |
+| 6 | ≤ 5% of replicas drift > 10 Å | 0 / 450 | 0 / 450 (95% upper bound 0.7%) | **held** |
+| 7 | guided closest contact ≥ 2.1 Å | 2.283 Å | 2.284 Å [2.283, 2.285] (MD 2.57) | **held** |
+| 8 | 50k RMSF r within 0.02 of final | | final − 50k +0.008 [−0.023, +0.039] | **held** (point); interval wider than ±0.02 |
+
+\* Training loss is the mean of the 40 batch-loss log lines in the 2,000
+steps before the check, and validation uses EMA weights, as for ATLAS. The
+interval covers batch noise only.
+
+**Loss.** Validation loss fell at 41 of 49 checks; no rise exceeded 0.0006.
+The gap to training loss widened steadily: −0.4% at 10k, 3.6% at 50k and 6.1%
+at 100k, against ATLAS's 9.1%. Validation displacement error went from 0.783 Å
+at 10k to 0.732 Å at 50k and 0.723 Å at 100k.
+
+**Flexibility profile.** The median RMSF r is 0.898, and the median over
+domains of each domain's model − MD-self difference is −0.023 [−0.045,
++0.001]. The model's flexibility profile is about as close to MD as a second
+set of three MD runs is. The interval does not rule out a gap of 0.04.
+
+**The RMSF scale miss is concentrated in rigid domains and residues.**
+
+| domain-mean MD RMSF tercile | model/MD scale, median | MD self scale |
+|---|---|---|
+| 0.60–1.21 Å | 1.55 | 1.02 |
+| 1.24–1.64 Å | 1.20 | 1.11 |
+| 1.69–5.16 Å | 0.99 | 0.92 |
+
+The same pattern holds within domains. Split each domain's residues into
+terciles of MD RMSF: the median model/MD ratio is 1.44 for the most rigid
+third, 1.29 for the middle and 1.02 for the most flexible third. Across
+domains, scale and MD RMSF have a Spearman correlation of −0.71. MD's own
+self-scale shows the same regression only weakly (−0.30).
+
+In short, the model adds a floor of motion that is not in MD. It does not
+over-move flexible regions. Bond RMS points the same way: it is 0.17 Å here,
+against 0.12 Å on ATLAS and 0.043 Å for MD. Both fit per-step noise
+accumulating over 99 steps. Longer training reduced the excess: the median
+scale went from 1.30 at 50k to 1.19 at 100k, a paired difference of −0.11
+[−0.18, −0.03]. RMSF r and the lag fraction barely moved over the same steps.
+
+**Step size.** At 10 ns the model's step matches MD's: the median per-domain
+ratio is 0.98. At 250 ns it is 0.90. The model's 10 → 250 ns ratio is 1.26
+against MD's 1.43 on these domains, so the lag fraction is 60%, the same as on
+ATLAS. Over 1 µs the model's median CA-RMSD from the start is 2.75 Å, against
+2.46 Å for MD; the 95th percentiles are 5.5 and 5.3 Å. Nothing came apart.
