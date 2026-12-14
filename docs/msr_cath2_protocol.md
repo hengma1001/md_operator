@@ -184,3 +184,51 @@ not a misplaced loop. In the flexible domains it tracks MD, including the large
 loops of 2x3fA01. For 5d1oA01 the model follows runs 1–3, but the other runs
 are more flexible in the 40s and at the C-terminus. The rollouts inherit their
 start structures and do not reach in 1 µs what other starts show.
+
+## Zero-shot on the fast folders: pre-registration (2026-12-14)
+
+Written before any rollout. Can the MSR_cath2 model (`runs/msr_cath2_flowfull/final.pt`,
+untouched since the results above) roll out the three DESRES fast folders it never saw?
+This is out of distribution on four axes. The lag, 10 ns, is the only thing in range.
+
+| | MSR_cath2 training | Chignolin | BBA | NuG2 |
+|---|---|---|---|---|
+| residues | 51–199 | 10 | 28 | 56 |
+| temperature | 300 K (no temperature input) | 340 K | 325 K | 350 K |
+| force field | amber ff99sb-ildn | CHARMM22* | CHARMM22* | CHARMM22* |
+| dynamics | native-state fluctuation | reversible folding | reversible folding | reversible folding |
+
+All residues are standard, and every (residue, atom) pair also occurs in MSR_cath2.
+
+**Protocol.** `examples/long_rollout.py --system {cln025,bba,nug2} --lag 50
+--steps 100 --seed {0,1,2}`, which is 1 µs at 10 ns steps from the real
+two-frame history. The other settings follow the specialist runs in
+`docs/long_rollout_systems.md`: 8, 8 and 16 starts on the held-out MD, 32 ODE
+steps, no guidance. With a 10 ns lag the start frames sit up to 5 ns after the
+specialists'. Scoring:
+* CA-RMSD to the native structure, folded below 2.5 Å, against the paired MD
+  microsecond at the model's times;
+* per-residue RMSF from `examples/rmsf_fast_folders.py --every-ns 10`, with the
+  specialist 5 ns set as the baseline, subsampled to 10 ns;
+* 95% bootstraps over starts, with the three sampling seeds averaged per start.
+
+The three seeds are sampling seeds of one trained model.
+
+Specialist reference, 3 seeds, folded fraction against paired MD: Chignolin
+0.90–0.95 against 0.84, BBA 0.01–0.06 against 0.03, NuG2 0.49–0.52 against 0.43.
+
+**Predictions.**
+1. **Chemistry.** Final bond RMS ≤ 0.25 Å on each system (0.17 Å on the
+   MSR_cath2 validation set).
+2. **No blow-up.** On each system, ≤ 5% of model frames lie above the 99th
+   percentile of the held-out MD's CA-RMSD to the native structure.
+3. **Too much memory.** The model was trained at 300 K and has no temperature
+   input, but these systems are simulated at 325–350 K. Its 10 ns lag-1 RMSD
+   autocorrelation therefore exceeds the paired MD's on all three systems.
+4. **Folding.** BBA folded fraction ≤ 0.10 (MD 0.03). On Chignolin the model's
+   folded fraction is ≥ the paired MD's, because folded starts stay folded at
+   300 K stiffness. On NuG2 |model − paired MD| ≤ 0.20.
+5. **Specialists are closer.** The paired |mean RMSD − MD| is larger zero-shot
+   than for the specialist on at least 2 of the 3 systems.
+6. **Flexibility profile.** RMSF Pearson r against MD ≥ 0.6 on BBA and NuG2.
+   Chignolin's 10-residue profile is reported only.
