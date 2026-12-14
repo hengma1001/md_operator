@@ -81,16 +81,21 @@ def main() -> None:
             continue
         for k in KEYS:
             diffs[k].append(rb[k] - ra[k])
-    ci = lambda v: [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))]
+    ci = lambda v: [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))] if len(v) else None
+    both = a is not None and b is not None  # None: a set's basins never connect, so it has no folding process
     out = {"system": args.system, "first": args.first, "second": args.second, "lag_ns": args.lag,
            "n_ok": len(diffs["t2_us"]), "first_est": a, "second_est": b,
-           "diff": {k: b[k] - a[k] for k in KEYS}, "diff_ci": {k: ci(v) for k, v in diffs.items()}}
+           "diff": {k: b[k] - a[k] for k in KEYS} if both else None,
+           "diff_ci": {k: ci(v) for k, v in diffs.items()} if both else None}
     idx = rng.integers(0, n, (5000, n))
     out["raw_folded"] = {"first": float(fa.mean()), "second": float(fb.mean()),
                          "md_first": float(mda.mean()), "md_second": float(mdb.mean()),
                          "diff": float((fb - fa).mean()), "diff_ci": ci((fb - fa)[idx].mean(1))}
     print(f"{args.system}: {args.second} minus {args.first}, lag {args.lag:g} ns, {out['n_ok']} resamples")
-    for k in KEYS:
+    if not both:
+        print("  no paired MSM difference: " + " and ".join(
+            f"{x} has no two-state estimate" for x, e in ((args.first, a), (args.second, b)) if e is None))
+    for k in KEYS if both and out["n_ok"] else ():
         print(f"  {k:24s} {a[k]:8.3f} -> {b[k]:8.3f}  diff {out['diff'][k]:+.3f} "
               f"[{out['diff_ci'][k][0]:+.3f}, {out['diff_ci'][k][1]:+.3f}]")
     rf = out["raw_folded"]

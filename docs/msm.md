@@ -658,3 +658,79 @@ RMSD 2.5–3.5 Å, 18 of 22 are in the unfolded PCCA+ set, as are 5 of the 13 at
    specialist's 0.79 µs (point estimate). This is the uncertain one: on the
    specialists, a high RMSD autocorrelation went with too-fast crossings, not
    slow ones (see Verdicts above, prediction 7).
+
+## Zero-shot MSR_cath2 model on these states: results (2026-12-14)
+
+![MD implied timescales; folding and unfolding times, MD vs specialist vs zero-shot](figures/msm_fast_folders_zero_shot.png)
+
+`examples/plot_msm.py --step zs`. Outputs: `runs/msm/<system>/model_zs_msr.json`,
+`compare_<system>_1us_<system>.json`, and `runs/msm/zs_msr_vs_paired_md.json`
+(zero-shot against its paired MD, with one resample applied to both; computed
+by a scratch script that reuses `msm_model.estimate`). Lag 200 ns, bootstrap
+over starts, 3 sampling seeds of one model.
+
+| | MD (full) | paired MD (1 µs windows) | specialist | zero-shot | zero-shot − specialist (paired) |
+|---|---|---|---|---|---|
+| **Chignolin** π_F | 0.79 | 0.78 [0.47, 0.97] | 0.94 | 0.46 [0.11, 0.74] | **−0.48** [−0.83, −0.21] |
+| τ_fold | 0.54 µs | 1.0 [0.51, 4.7] | 0.17 | 2.6 [1.1, 21] | **+2.5** [+0.8, +21] |
+| τ_unfold | 1.99 µs | 3.6 [2.2, 16] | 2.6 | 2.2 [1.6, 4.2] | −0.39 [−6.4, +0.88] |
+| t2 | 0.42 µs | 0.78 [0.48, 2.5] | 0.16 | 1.19 [0.76, 2.6] | **+1.05** [+0.50, +2.4] |
+| **BBA** π_F | 0.27 | 0.055 [0.001, 1.0] | 0.20 | 0.015 [0.0001, 0.05] | **−0.18** [−0.37, −0.06] |
+| τ_fold | 14 µs | 170 [0.9, 6600] | 4.1 | 205 [74, 29500] | **+205** [+72, +28900] |
+| τ_unfold | 5.1 µs | 9.9 [0.5, 311] | 0.99 | 3.1 [1.8, 13.8] | +2.1 [−0.3, +13.3] |
+| t2 | 3.7 µs | 9.3 [0.5, 40] | 0.80 | 3.1 [1.8, 13.2] | **+2.3** [+0.2, +12.8] |
+| **NuG2** | π_F 0.56, t2 18 µs | no estimate (29/500 resamples) | t2 2.8 µs | **no estimate** (3/500 resamples) | not defined |
+
+Bold: the paired interval excludes 0.
+
+### Verdicts
+
+| # | prediction | result | verdict |
+|---|---|---|---|
+| 1 | NuG2: no two-state estimate, or < 10% of resamples succeed | none on the pooled data; 3 of 500 resamples | **held** |
+| 2 | Chignolin τ_unfold below MD's 1.99 µs and the specialist's 2.6 µs; paired interval excludes 0 | 2.2 µs; paired −0.39 [−6.4, +0.88] | **missed**: above MD, and the paired difference is unresolved |
+| 3 | Chignolin π_F below MD's 0.79 | 0.46 [0.11, 0.74] | **held** against the full MD. Against the paired MD, −0.33 [−0.76, +0.23] is unresolved |
+| 4 | BBA t2 above the specialist's 0.79 µs | 3.1 µs; paired +2.3 [+0.2, +12.8] | **held** |
+
+### Reading
+
+**The zero-shot model crosses barriers more slowly than the specialists,
+resolved on both systems where crossings occur.**
+* **Chignolin:** t2 is 7.6× the specialist's and τ_fold 15×.
+* **BBA:** t2 is 3.9× the specialist's, and folding is all but gone (τ_fold
+  205 µs; the MSM's folded population is 1.5%).
+* **NuG2:** no trajectory crosses at all.
+
+This is the "cold" picture from the RMSD and RMSF results
+(`docs/msr_cath2_protocol.md`), now at the level of basin-to-basin kinetics.
+On the specialists, a high RMSD autocorrelation went with *fast* crossings
+(prediction 7 above). On the zero-shot model, slow decorrelation and slow
+crossings go together.
+
+**Chignolin's loosening reads as slow folding, not fast unfolding.**
+Prediction 2 expected the 1.5–3 Å loosened state, which falls mostly in
+unfolded microstates, to show up as frequent unfolding. Instead τ_unfold is
+about MD's: 2.2 µs, against 1.99 µs for MD and 2.6 µs for the specialist. The
+time to get *back* is 2.6 µs, 4.8× MD's τ_fold. Once a zero-shot trajectory
+loosens it lingers: start 5 sits at 2–3 Å for about 600 ns in the RMSD
+figure. This also explains the RMSD flicker of 5.6 crossings per µs. The
+trajectory hovers near the 2.5 Å RMSD cutoff without changing microstate
+basin.
+
+**Whether the zero-shot model is slower than MD itself is not resolved.**
+Against the full-MD MSM it looks 2.8× too slow on Chignolin t2. But the
+paired MD, the same 1 µs windows estimated the same way, also gives a slower
+t2: 0.78 µs against 0.42 µs. This is the short-trajectory bias the swarm
+section found. With one resample shared by both, the zero-shot/paired-MD
+ratios are:
+* Chignolin: t2 1.5 [0.48, 2.9], τ_fold 2.6 [0.42, 15.6];
+* BBA: unresolved even for the MD, whose τ_fold is 170 µs [0.9, 6600].
+
+What is resolved is the comparison with the specialist, which had the same
+data volume and estimator. The specialists' 3–5× too-fast crossings are not
+what the zero-shot model does. Whether it lands near MD or overshoots to too
+slow needs the stratified swarm used for the specialists: 600 starts × 500 ns,
+about 30 min on 2 GPUs at 10 ns steps.
+
+`compare_msm_sets.py` now reports "no paired MSM difference" when a set has
+no two-state estimate, instead of crashing (NuG2 here).

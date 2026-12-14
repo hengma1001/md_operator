@@ -20,6 +20,7 @@ import numpy as np
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
 MD_C, MODEL_C = "#3A78B8", "#C9692A"  # same validated pair as plot_long_rollout.py
+ZS_C = "#2E9E6B"  # third slot, as plot_zero_shot_rmsd.py (validate_palette --pairs all passes)
 INK, MUTED, GRID = "#1F1F1E", "#6B6A66", "#E6E4DF"
 SYSTEMS = [("cln025", "Chignolin"), ("bba", "BBA"), ("nug2", "NuG2")]
 LAG = "200.0"
@@ -27,12 +28,17 @@ LAG = "200.0"
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--step", choices=("5", "1", "both"), default="5", help="rollout step (ns)")
+    ap.add_argument("--step", choices=("5", "1", "both", "zs"), default="5",
+                    help="rollout step (ns); zs = specialist 5 ns vs the zero-shot MSR_cath2 model")
     step = ap.parse_args().step
-    suffix = {"5": "", "1": "_1ns", "both": "_steps"}[step]
-    # (file suffix, legend label, marker, filled)
-    sets = {"5": [("", "model, 5 ns steps", "o", True)], "1": [("_1ns", "model, 1 ns steps", "o", True)],
-            "both": [("", "model, 5 ns steps", "o", False), ("_1ns", "model, 1 ns steps", "D", True)]}[step]
+    suffix = {"5": "", "1": "_1ns", "both": "_steps", "zs": "_zero_shot"}[step]
+    # (file stem under runs/msm/<system>/model_<stem>.json, legend label, marker, filled, colour)
+    sets = {"5": [("{s}_1us", "model, 5 ns steps", "o", True, MODEL_C)],
+            "1": [("{s}_1us_1ns", "model, 1 ns steps", "o", True, MODEL_C)],
+            "both": [("{s}_1us", "model, 5 ns steps", "o", False, MODEL_C),
+                     ("{s}_1us_1ns", "model, 1 ns steps", "D", True, MODEL_C)],
+            "zs": [("{s}_1us", "specialist, 5 ns steps", "o", True, MODEL_C),
+                   ("zs_msr", "zero-shot MSR_cath2, 10 ns steps", "s", True, ZS_C)]}[step]
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "axes.edgecolor": MUTED,
                          "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED})
     fig, axes = plt.subplots(2, 3, figsize=(12, 6.4), facecolor="white")
@@ -40,7 +46,7 @@ def main() -> None:
         d = Path("runs/msm") / s
         its = np.load(d / "its.npz")
         md_sum = json.loads((d / "summary.json").read_text())["msm"]
-        models = [json.loads((d / f"model_{s}_1us{f}.json").read_text())["lags"][LAG] for f, *_ in sets]
+        models = [json.loads((d / f"model_{f.format(s=s)}.json").read_text())["lags"][LAG] for f, *_ in sets]
 
         ax = axes[0, c]
         lags = its["lags_ns"]
@@ -66,8 +72,12 @@ def main() -> None:
         offs = np.linspace(-0.14, 0.14, 1 + len(sets)) * (1 if len(sets) == 1 else 1.5)
         for k, (key, _) in enumerate(keys):
             rows = [(offs[0], md_sum[key], md_sum["ci_block"][key], MD_C, "o", True)]
-            rows += [(o, m["model"][key], m["model_ci"][key], MODEL_C, mk, fill)
-                     for o, m, (_, _, mk, fill) in zip(offs[1:], models, sets)]
+            rows += [(o, m["model"][key], m["model_ci"][key], col, mk, fill)
+                     for o, m, (_, _, mk, fill, col) in zip(offs[1:], models, sets) if m["model"] is not None]
+            for o, m, (_, _, _, _, col) in zip(offs[1:], models, sets):
+                if m["model"] is None and k == 0:  # no trajectory connects the basins
+                    ax.text(0.98, o, "no folding process (basins never connected)", transform=ax.get_yaxis_transform(),
+                            ha="right", va="center", fontsize=8, color=col)
             for off, val, ci, col, mk, fill in rows:
                 lo, hi = min(ci[0], val), max(ci[1], val)  # point can sit outside a skewed bootstrap
                 ax.plot([lo, hi], [k + off] * 2, color=col, lw=2, solid_capstyle="round")
@@ -75,7 +85,8 @@ def main() -> None:
                         mec="white" if fill else col, mfc=col if fill else "white")
         ax.set_yticks(y, [n for _, n in keys])
         ax.set_xscale("log")
-        ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
+        lo_x, hi_x = ax.get_xlim()  # 1-2-5 labels collide beyond ~3 decades; use decades there
+        ax.xaxis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 5.0) if hi_x / lo_x < 1e3 else (1.0,)))
         ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
         ax.xaxis.set_minor_formatter(NullFormatter())  # minor labels collide on narrow ranges
         ax.set_xlabel("µs (95% interval)")
@@ -86,9 +97,9 @@ def main() -> None:
         for sp in ("top", "right"):
             ax.spines[sp].set_visible(False)
     handles = [plt.Line2D([], [], color=MD_C, marker="o", lw=2, label="MD (full trajectory)")]
-    handles += [plt.Line2D([], [], color=MODEL_C, marker=mk, ms=7, lw=2, mew=1.5, mfc=MODEL_C if fill else "white",
-                           mec="white" if fill else MODEL_C, label=f"{lab} (1 µs rollouts)")
-                for _, lab, mk, fill in sets]
+    handles += [plt.Line2D([], [], color=col, marker=mk, ms=7, lw=2, mew=1.5, mfc=col if fill else "white",
+                           mec="white" if fill else col, label=f"{lab} (1 µs rollouts)")
+                for _, lab, mk, fill, col in sets]
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False, fontsize=9)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     out = Path(f"docs/figures/msm_fast_folders{suffix}.png")
