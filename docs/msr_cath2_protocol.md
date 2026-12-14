@@ -232,3 +232,69 @@ Specialist reference, 3 seeds, folded fraction against paired MD: Chignolin
    than for the specialist on at least 2 of the 3 systems.
 6. **Flexibility profile.** RMSF Pearson r against MD ≥ 0.6 on BBA and NuG2.
    Chignolin's 10-residue profile is reported only.
+
+## Zero-shot on the fast folders: results (2026-12-14)
+
+Run as pre-registered: 3 sampling seeds × 8, 8 and 16 starts; outputs in
+`runs/zs_msr/{cln025,bba,nug2}/`. The statistics come from
+`examples/compare_zero_shot.py` (`compare.json`) and
+`examples/rmsf_fast_folders.py --every-ns 10` (`rmsf.json`). Seeds are averaged
+per start, and intervals are 95% bootstraps over starts. All series, the
+specialists' included, are scored at 10 ns spacing. One trained model; 8 starts
+on Chignolin and BBA is few.
+
+| # | prediction | Chignolin | BBA | NuG2 | verdict |
+|---|---|---|---|---|---|
+| 1 | bond RMS ≤ 0.25 Å | 0.174 (specialist 0.087) | 0.170 (0.175) | 0.158 (0.167) | **held** |
+| 2 | ≤ 5% of frames above MD tail p99 | 0.04% (MD 1.3%) | 0% (MD 1.0%) | 0% (MD 2.2%) | **held** |
+| 3 | lag-1 RMSD autocorrelation above MD's | 0.80 vs 0.42: +0.38 [0.11, 0.65] | 0.83 vs 0.55: +0.28 [0.15, 0.40] | 0.65 vs 0.45: +0.20 [0.08, 0.32] | **held**, all three |
+| 4 | folding: BBA ≤ 0.10; Chignolin ≥ MD; NuG2 within ±0.20 | 0.72 vs 0.83: −0.11 [−0.36, +0.14] | 0.007 vs 0.029 | 0.53 vs 0.43: +0.10 [0.04, 0.18] | **held** for BBA and NuG2; **missed** on Chignolin's direction (point estimate; interval spans 0) |
+| 5 | specialist closer on ≥ 2 of 3 (abs. mean-RMSD gap, zero-shot − specialist) | −0.16 [−0.82, +0.95] | +0.30 [−0.35, +0.97] | +0.38 [0.07, 0.71] | **held** (point); only NuG2 resolved |
+| 6 | RMSF r ≥ 0.6 on BBA and NuG2 | 0.89 [0.82, 0.95] (specialist 0.99) | 0.95 [0.83, 0.97] (0.99) | 0.82 [0.66, 0.87] (0.98) | **held** |
+
+**The zero-shot model is cold, not broken.** Chemistry and stability carry
+over: bond RMS is the same as the specialists' on BBA and NuG2, and no rollout
+leaves the range MD covers. The flexibility profile carries over in shape: r is
+0.95 on BBA and 0.82 on NuG2. But the amplitude does not.
+
+| RMSF scale vs MD | specialist (5 ns) | zero-shot (10 ns) | zero-shot − specialist |
+|---|---|---|---|
+| Chignolin | 0.77 [0.46, 1.50] | 0.95 [0.58, 1.91] | +0.18 [−0.01, +0.51] |
+| BBA | 1.13 [1.00, 1.35] | 0.62 [0.52, 0.74] | −0.51 [−0.63, −0.45] |
+| NuG2 | 0.86 [0.72, 1.14] | 0.53 [0.45, 0.74] | −0.32 [−0.47, −0.19] |
+
+The model moves about half as much as MD does at 325–350 K. Its RMSD series
+decorrelates more slowly on all three systems. None of its frames reaches the
+top 1% of MD's RMSD range, where 1–2% of the paired MD frames sit. On NuG2
+every folded start stays folded, against MD's 0.55–0.99. The six unfolded
+starts stay unfolded and more compact than MD's: mean RMSD 6.8–9.6 Å against
+9.3–12.9 Å. The higher folded fraction comes from this rigidity, not from
+folding: no NuG2 start folds. The model was trained on 300 K native-state MD
+and has no temperature input. It plays 300 K dynamics on systems simulated
+much hotter. Prediction 3's mechanism fits, but the specialist's
+autocorrelation on NuG2 is just as high (0.64), so temperature is not the only
+cause there.
+
+**Chignolin is the exception: it loosens instead of stiffening.** Folded
+starts drift into a 1.5–3 Å state that MD barely visits:
+
+| CA-RMSD percentile | 25th | 50th | 75th | 95th |
+|---|---|---|---|---|
+| zero-shot | 0.92 | 1.70 | 2.6 | 4.2 |
+| paired MD | 0.86 | 0.99 | 1.15 | 6.2 |
+
+The model sits on the 2.5 Å threshold and flickers across it 5.6 times per µs,
+against 1.5 for MD (at 10 ns sampling). That is why its folded fraction falls
+below MD's. The one unfolded start does not refold (0.08, against 0.85 for MD),
+and no start unfolds deeply. Chignolin is 10 residues, and the smallest
+MSR_cath2 domain is 51. Every residue is a terminus or surface, and the
+model's extra motion in rigid cores (Results above) has no core to sit in.
+The Chignolin result is a size extrapolation failure, separate from the cold
+dynamics seen on the larger two.
+
+**Where this leaves zero-shot use.** The model gives structurally sound
+microsecond trajectories of unseen proteins with the right flexibility pattern.
+It cannot reproduce folding or unfolding kinetics at another temperature. That
+needs a temperature input and training data that contain transitions.
+Specialists trained on each system's own MD remain closer on NuG2, and are
+indistinguishable from the zero-shot model on BBA and Chignolin at 8 starts.
