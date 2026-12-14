@@ -747,7 +747,9 @@ no two-state estimate, instead of crashing (NuG2 here).
 `examples/plot_tica.py project_zs` / `plot_zs`. Rows:
 1. MD free energy, the same as the first figure;
 2. the specialist 1 µs rollouts, subsampled from 5 ns to 10 ns;
-3. the zero-shot MSR_cath2 rollouts, which use 10 ns steps.
+3. the zero-shot MSR_cath2 rollouts, which use 10 ns steps;
+4. the zero-shot ATLAS rollouts, also at 10 ns steps (added the same day; see
+   below and [`atlas_protocol.md`](atlas_protocol.md)).
 
 The starts are the same frames to within 25 (5 ns), and there are 3 seeds per
 start. This was a descriptive plot, not pre-registered.
@@ -758,16 +760,20 @@ per start. The reference is MD's own 1 µs window after each start at 10 ns
 spacing. That reference is biased low, because those frames are part of the
 landscape. Differences are paired by start (`runs/zs_msr/tica_coverage.json`).
 
-| | MD windows | specialist | zero-shot | zero-shot − specialist | zero-shot − MD |
+The histogram grid spans every set drawn. Adding the ATLAS row widened it
+and moved the MSR_cath2 numbers by up to 0.7 points from the first version
+of this section (Chignolin 30.1% → 29.4%). The table gives the current grid.
+
+| | MD windows | specialist | zero-shot MSR_cath2 | MSR_cath2 − specialist | MSR_cath2 − MD |
 |---|---|---|---|---|---|
-| Chignolin | 0.4% | 1.2% | 30.1% [24.5, 37.0] | +29.0 [+23.3, +35.7] | +29.8 [+24.2, +36.3] |
-| BBA | 0.2% | 3.8% | 2.1% [0.2, 5.4] | −1.7 [−4.0, +1.7] | +1.8 [+0.2, +4.7] |
-| NuG2 | 3.3% | 9.2% | 18.8% [9.0, 31.0] | +9.6 [+1.5, +18.7] | +15.4 [+7.9, +24.4] |
+| Chignolin | 0.6% | 1.0% | 29.4% [23.8, 36.0] | +28.4 [+22.6, +35.0] | +28.7 [+23.2, +35.0] |
+| BBA | 0.4% | 3.7% | 2.2% [0.2, 5.6] | −1.5 [−3.8, +1.8] | +1.8 [−0.0, +4.8] |
+| NuG2 | 3.6% | 9.6% | 19.0% [9.0, 31.3] | +9.3 [+1.1, +18.6] | +15.4 [+8.1, +24.3] |
 
 **Chignolin's loosening is off MD's landscape.** The RMSD analysis put
-almost no zero-shot frames above MD's p99, but in contact space 30% of them
+almost no zero-shot frames above MD's p99, but in contact space 29% of them
 fall where MD has at most 7 kT of support.
-* All 8 starts contribute, at 20–52% each.
+* All 8 starts contribute, at 18–50% each.
 * The zero-shot folded basin is shifted up from MD's, to IC2 ≈ +0.3 against
   −0.2.
 * It smears towards IC2 1–2 between the folded basin and the folded-set
@@ -789,7 +795,7 @@ stays there for the whole 1 µs.
 * Fraction of frames at IC2 > 3: zero-shot 95% and 81%; specialist 41% and
   8%.
 * Zero-shot frames in the island spread wider than MD's 14 µs of sampling
-  there, so 69% and 84% of them count as outside.
+  there, so 71% and 85% of them count as outside.
   * MD's 7 kT region is thin there, so part of this is the reference, not
     the model.
 * The other 14 starts are 1–19% outside. Unfolded starts stay unfolded, with
@@ -800,4 +806,31 @@ side and on NuG2's island. On Chignolin it is not: the loosened state is
 the zero-shot model's largest failure here, and RMSD alone hid it.
 
 Single trained model; 8, 8 and 16 starts.
+
+### The ATLAS model on the same map
+
+Row 4. The fraction outside MD's 7 kT, with paired differences:
+
+| | zero-shot ATLAS | ATLAS − MD | ATLAS − MSR_cath2 |
+|---|---|---|---|
+| Chignolin | 15.0% [13.0, 17.0] | +14.4 [+12.4, +16.4] | −14.4 [−19.5, −10.1] |
+| BBA | 0.6% [0.2, 1.0] | +0.2 [−0.2, +0.5] | −1.6 [−4.8, +0.3] |
+| NuG2 | 18.5% [10.5, 27.3] | +14.9 [+9.2, +20.6] | −0.5 [−5.3, +4.3] |
+
+* **Chignolin: the ATLAS model unfolds it into MD's unfolded basin.**
+  * 82% of its frames are at IC1 > 1, against 21% for the whole MD.
+  * The folded basin is nearly empty.
+  * It is half as far off the landscape as the MSR_cath2 model. Its outside
+    frames (11–19% per start) are the transition region it crosses on the
+    way out, not a new near-native state.
+* **BBA: as on-landscape as MD's own windows.** It fills the unfolded basin
+  and the middle of the folded arm. Like the MSR_cath2 model, it never
+  reaches the folded tip or the IC2 arm.
+* **NuG2: the ATLAS model leaves the island and slides to the folded basin.**
+  * The two island starts keep only 9% and 11% of frames at IC2 > 3. The
+    rest fall along IC1 ≈ 0.6–0.8 into the folded basin, a path MD never
+    takes in its data.
+  * That path accounts for most of the outside fraction (54% and 61% for
+    these two starts).
+  * The other starts are 0–35% outside. Unfolded starts stay unfolded.
 

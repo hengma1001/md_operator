@@ -6,7 +6,10 @@ Both arguments are ``long_rollout.py`` set directories holding ``seed*/rmsd.npz`
 (the specialist path takes ``{system}``). Per start, the sampling seeds are
 averaged, so a start counts once; intervals are 95% bootstraps over starts.
 Specialists ran at 5 ns steps; their traces are subsampled to the zero-shot step
-before any autocorrelation is computed. Writes ``<zs>/compare.json``.
+before any autocorrelation is computed. Writes ``<zs>/compare.json`` (or
+``--out``). Another zero-shot set can stand in as the reference, e.g.
+``runs/zs_atlas --specialist runs/zs_msr/{system} --out runs/zs_atlas/compare_vs_msr.json``;
+the "specialist" fields then hold that set.
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("zs")
     p.add_argument("--specialist", default="runs/{system}_1us")
+    p.add_argument("--out", default=None, help="default <zs>/compare.json")
     args = p.parse_args()
     out = {}
     for sysname in SYSTEMS:
@@ -84,7 +88,7 @@ def main() -> None:
         }
         out[sysname] = r
         print(sysname, json.dumps({k: v for k, v in r.items() if k != "per_start"}, indent=1))
-    (Path(args.zs) / "compare.json").write_text(json.dumps(out, indent=1))
+    Path(args.out or Path(args.zs) / "compare.json").write_text(json.dumps(out, indent=1))
 
 
 if __name__ == "__main__":

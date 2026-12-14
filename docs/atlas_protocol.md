@@ -511,3 +511,87 @@ of one trained model.
 
 ATLAS − MSR_cath2 differences in RMSF scale, autocorrelation and folded
 fraction are reported with paired intervals, without a predicted direction.
+
+## Zero-shot on the fast folders: results (2026-12-14)
+
+Run as pre-registered: 3 sampling seeds × 8, 8 and 16 starts, the same start
+frames as the MSR_cath2 runs (checked). Outputs are in
+`runs/zs_atlas/{cln025,bba,nug2}/`.
+* `compare.json`: against the specialist and MD.
+* `compare_vs_msr.json` (new `--out` option of `compare_zero_shot.py`) and
+  `atlas_minus_msr.json`: paired against the MSR_cath2 model.
+* `<system>/rmsf.json`: from `rmsf_fast_folders.py --every-ns 10`.
+* The TICA fractions are in [`msm.md`](msm.md), "The ATLAS model on the same
+  map".
+
+Seeds are averaged per start, and intervals are 95% bootstraps over starts.
+One trained model; 8 starts on Chignolin and BBA is few.
+
+| # | prediction | Chignolin | BBA | NuG2 | verdict |
+|---|---|---|---|---|---|
+| 1 | bond RMS ≤ 0.25 Å | 0.139 | 0.152 | 0.111 | **held** |
+| 2 | ≤ 5% of frames above the MD tail p99 | 2.0% (MD 1.3%) | 1.5% (MD 1.0%) | 0.02% (MD 2.2%) | **held** |
+| 3 | lag-1 RMSD autocorrelation above MD's | 0.68 vs 0.42: +0.26 [−0.02, +0.54] | 0.80 vs 0.55: +0.25 [+0.12, +0.38] | 0.69 vs 0.45: +0.24 [+0.10, +0.37] | **held**; Chignolin's interval touches 0 |
+| 4 | BBA ≤ 0.10; NuG2 within ±0.20 with no start folding or unfolding; Chignolin median ≥ MD + 0.3 Å | median 3.70 vs 0.99 Å | 0.006 vs 0.029 | 0.59 vs 0.43: +0.16 [+0.05, +0.30] | **held** on BBA and Chignolin; NuG2 **missed**: see below |
+| 5 | specialist closer on ≥ 2 of 3 (abs. mean-RMSD gap, zero-shot − specialist) | +1.74 [+0.03, +2.73] | +0.83 [+0.37, +1.18] | +0.67 [+0.26, +1.18] | **held**, all three resolved |
+| 6 | RMSF r ≥ 0.6 on BBA and NuG2 | 0.94 [0.86, 0.97] | 0.98 [0.93, 0.98] | 0.85 [0.64, 0.91] | **held** |
+| 7 | still cold: RMSF scale ≤ 0.85 on BBA and NuG2 | 1.89 [1.20, 3.96] | 1.01 [0.92, 1.12] | 0.65 [0.58, 0.81] | **missed** on BBA (MD amplitude); held on NuG2 |
+| 8 | > 10% of Chignolin frames beyond MD's 7 kT | 15.0% [13.0, 17.0] | — | — | **held** |
+
+On prediction 4, the NuG2 fraction is within ±0.20, and no folded start
+unfolds. None of the six unfolded starts folds either; the closest, start 10,
+reaches 2.83 Å. But the two island starts, which begin at 3.25 and 3.57 Å,
+drop below 2.5 Å and stay: their folded fractions are 0.93 and 0.55, against
+MD's 0.02 and 0.00. That counts as folding under the 2.5 Å definition, so
+"no start folds" is missed. The MSR_cath2 model did the same on start 14
+(0.48), which its write-up missed (note added in `msr_cath2_protocol.md`).
+
+**ATLAS against MSR_cath2, paired by start.** No direction was predicted.
+
+| | Chignolin | BBA | NuG2 |
+|---|---|---|---|
+| RMSF scale, ATLAS − MSR_cath2 | +0.94 [+0.56, +2.0] | **+0.39 [+0.30, +0.45]** | **+0.11 [+0.03, +0.19]** |
+| lag-1 autocorrelation | **−0.12 [−0.19, −0.04]** | −0.03 [−0.08, +0.03] | +0.04 [−0.01, +0.08] |
+| folded fraction | **−0.55 [−0.66, −0.39]** | −0.00 [−0.01, +0.01] | +0.06 [−0.00, +0.15] |
+| abs. mean-RMSD gap to MD | **+1.91 [+0.60, +2.18]** | +0.53 [−0.04, +1.06] | +0.29 [−0.08, +0.70] |
+| TICA outside 7 kT (points) | **−14.4 [−19.5, −10.1]** | −1.6 [−4.8, +0.3] | −0.5 [−5.3, +4.3] |
+
+**ATLAS moves more but remembers as much.** On BBA its RMSF amplitude is
+MD's (1.01), where the MSR_cath2 model reached 0.62. On NuG2 it is 0.65
+against 0.53. The 10 ns autocorrelation is still about 0.25 above MD's on
+both, and no closer than the MSR_cath2 model's. The mean RMSD is not closer to
+MD's on any system. So the extra amplitude did not come with faster
+dynamics. ATLAS may be nearer on amplitude because of its force field
+(CHARMM36m) or its short lags; this run cannot tell them apart.
+
+**Chignolin: ATLAS unfolds it; MSR_cath2 loosened it.**
+
+| CA-RMSD percentile | 25th | 50th | 75th | 95th |
+|---|---|---|---|---|
+| zero-shot ATLAS | 2.86 | 3.70 | 4.83 | 6.52 |
+| zero-shot MSR_cath2 | 0.92 | 1.70 | 2.6 | 4.2 |
+| paired MD | 0.86 | 0.99 | 1.15 | 6.2 |
+
+* Every start, folded or not, spends 71–96% of its frames above 2.5 Å.
+* On the TICA map 82% of frames sit in MD's unfolded basin, against 21% for
+  the whole MD.
+* The unfolding uses MD's states: the outside fraction is half the
+  MSR_cath2 model's.
+* The RMSF scale is 1.89.
+
+Both zero-shot models fail on the 10-residue peptide, in opposite directions.
+ATLAS's smallest chain is 38 residues, nearer than MSR_cath2's 51, and that
+did not help. One reading is that a peptide with no core is unstable under
+a model that learned folded-protein fluctuations at 300 K. The model has no
+temperature input to say that 340 K is hotter, so this is not a temperature
+effect.
+
+**Verdict.** 6 of 8 held: chemistry, stability, slow memory, profile shape,
+the specialists being closer, and Chignolin off-landscape. Two missed:
+* NuG2's island starts fold, under the strict reading of prediction 4;
+* BBA is not cold in amplitude (prediction 7).
+
+The ATLAS model is the warmer of the two zero-shot models. On BBA it gets
+MD's amplitude. On Chignolin it overshoots into unfolding. On every system it
+keeps the same excess memory as the MSR_cath2 model. Neither model replaces
+a specialist for kinetics.

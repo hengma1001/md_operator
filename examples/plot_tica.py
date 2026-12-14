@@ -20,8 +20,9 @@ distances, TICA lag 5 ns), fitted on the whole MD trajectory. Rows:
 ``project`` writes ``runs/msm/<system>/tica_model.npz``; ``plot`` writes
 ``docs/figures/tica_fast_folders.png``.
 
-Zero-shot (MSR_cath2 model, ``runs/zs_msr/<system>``, 10 ns steps) against the
-specialist 5 ns rollouts subsampled to 10 ns:
+Zero-shot (MSR_cath2 model, ``runs/zs_msr/<system>``, and ATLAS model,
+``runs/zs_atlas/<system>``, both 10 ns steps) against the specialist 5 ns
+rollouts subsampled to 10 ns:
 
     PYTHONPATH=examples .venv/bin/python examples/plot_tica.py project_zs
     /nfs/lambda_stor_01/homes/heng.ma/mamba/envs/md/bin/python examples/plot_tica.py plot_zs
@@ -32,7 +33,8 @@ and ``runs/zs_msr/tica_coverage.json``: the fraction of frames in bins MD puts
 above 7 kT or never visits, with 95% bootstraps over starts (seeds pooled per
 start). The reference is MD's own 1 us window after each start at the same 10 ns
 spacing ("md"; biased low, since those frames are part of the landscape), and
-zero-shot minus specialist / MD differences are paired by start.
+zero-shot minus specialist / MD (and ATLAS minus MSR_cath2) differences are
+paired by start.
 """
 
 from __future__ import annotations
@@ -70,7 +72,8 @@ def project() -> None:
 
 
 ZS_SETS = [("spec", "runs/{s}_1us", 2, "specialist, 10 ns spacing"),
-           ("zs", "runs/zs_msr/{s}", 1, "zero-shot MSR_cath2, 10 ns steps")]
+           ("zs", "runs/zs_msr/{s}", 1, "zero-shot MSR_cath2, 10 ns steps"),
+           ("atlas", "runs/zs_atlas/{s}", 1, "zero-shot ATLAS, 10 ns steps")]
 
 
 def project_zs() -> None:
@@ -180,7 +183,8 @@ def plot_zs() -> None:
     INK, MUTED = "#1F1F1E", "#6B6A66"
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "axes.edgecolor": MUTED,
                          "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED})
-    fig, axes = plt.subplots(3, 3, figsize=(12, 11), facecolor="white")
+    nr = 1 + len(ZS_SETS)
+    fig, axes = plt.subplots(nr, 3, figsize=(12, 3.65 * nr), facecolor="white")
     fmax, cut = 8.0, 7.0
     rng = np.random.default_rng(0)
     report = {}
@@ -232,8 +236,10 @@ def plot_zs() -> None:
             return {"mean": float(v.mean()), "ci": [float(np.percentile(b, 2.5)), float(np.percentile(b, 97.5))]}
 
         report[s] = {k: {"frac_outside_7kT": summ(v), "n_starts": n} for k, v in per.items()}
-        report[s]["zs_minus_spec"] = summ(per["zs"] - per["spec"])
-        report[s]["zs_minus_md"] = summ(per["zs"] - per["md"])
+        for key in ("zs", "atlas"):
+            report[s][f"{key}_minus_spec"] = summ(per[key] - per["spec"])
+            report[s][f"{key}_minus_md"] = summ(per[key] - per["md"])
+        report[s]["atlas_minus_zs"] = summ(per["atlas"] - per["zs"])
         for r, (key, _, _, name) in enumerate(ZS_SETS, start=1):
             yy, st = m[f"{key}_y"], m[f"{key}_start"]
             starts = np.unique(st)
@@ -250,7 +256,7 @@ def plot_zs() -> None:
                     transform=ax.transAxes, fontsize=7.5, color=INK,
                     bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="none", alpha=0.85))
             fig.colorbar(im, ax=ax, label="kT", shrink=0.85)
-        for r in range(3):
+        for r in range(nr):
             axes[r, c].set_xlabel("IC1")
             axes[r, c].set_ylabel("IC2")
     fig.tight_layout()

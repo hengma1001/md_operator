@@ -269,7 +269,12 @@ top 1% of MD's RMSD range, where 1–2% of the paired MD frames sit. On NuG2
 every folded start stays folded, against MD's 0.55–0.99. The six unfolded
 starts stay unfolded and more compact than MD's: mean RMSD 6.8–9.6 Å against
 9.3–12.9 Å. The higher folded fraction comes from this rigidity, not from
-folding: no NuG2 start folds. The model was trained on 300 K native-state MD
+folding: no NuG2 start folds from the unfolded basin. *Note added 2026-12-14:*
+two starts (14 and 15) begin in the near-native end-of-trajectory island at
+3.25 and 3.57 Å, not in either basin. Start 14 drops below 2.5 Å for 48% of
+its frames, against 2% for MD, which adds about 0.03 to the model's folded
+fraction. The paragraph above originally said "no NuG2 start folds" without
+this qualifier. The model was trained on 300 K native-state MD
 and has no temperature input. It plays 300 K dynamics on systems simulated
 much hotter. Prediction 3's mechanism fits, but the specialist's
 autocorrelation on NuG2 is just as high (0.64), so temperature is not the only
