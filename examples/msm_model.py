@@ -74,6 +74,7 @@ def main() -> None:
     p.add_argument("--lags", type=float, nargs="+", default=[50.0, 200.0], help="ns")
     p.add_argument("--msm-dir", default="runs/msm")
     p.add_argument("--n-boot", type=int, default=500)
+    p.add_argument("--name", default=None, help="output tag; default is the rollout directory name")
     args = p.parse_args()
 
     import mdtraj as md
@@ -130,7 +131,7 @@ def main() -> None:
             print(f"  {k:10s} " + "  ".join(
                 f"{q} {v[q]:.3g}" + (f" [{ci[q][0]:.3g}, {ci[q][1]:.3g}]" if q in ci else "")
                 for q in ("pcca_folded_population", "t2_us", "tau_fold_us", "tau_unfold_us")), flush=True)
-    (d / f"model_{Path(args.rollouts).name}.json").write_text(json.dumps(result, indent=1))
+    (d / f"model_{args.name or Path(args.rollouts).name}.json").write_text(json.dumps(result, indent=1))
 
 
 if __name__ == "__main__":

@@ -621,3 +621,40 @@ NuG2).
 
 **Cost.** 5× the 5 ns swarm's steps, about 4.5 h on two shared GPUs
 (Chignolin, then BBA, then NuG2).
+
+## Zero-shot MSR_cath2 model on these states: pre-registration (2026-12-14)
+
+Written before any MSM of these rollouts was estimated. The rollouts are the
+zero-shot set in `docs/msr_cath2_protocol.md`: `runs/zs_msr/<system>/`, the
+MSR_cath2 model, 1 µs at 10 ns steps, 3 seeds × 8, 8 and 16 starts. Their RMSD
+summaries and traces have already been read:
+* no NuG2 start folds or unfolds;
+* the one unfolded Chignolin start does not refold;
+* folded Chignolin starts loosen to 1.5–3 Å and cross 2.5 Å 5.6 times per µs.
+
+One MD-only fact was checked first. Of the Chignolin microstates with median
+RMSD 2.5–3.5 Å, 18 of 22 are in the unfolded PCCA+ set, as are 5 of the 13 at
+1.5–2.5 Å.
+
+**Run.**
+* `examples/msm_model.py --system <s> runs/zs_msr/<s> --name zs_msr`: the same
+  MD microstates and lags (50 and 200 ns), the paired MD at 10 ns spacing, and
+  500 bootstraps over starts.
+* `examples/compare_msm_sets.py --system <s> runs/<s>_1us runs/zs_msr/<s>`:
+  zero-shot − specialist (5 ns), paired by start order (starts up to 5 ns
+  apart), one resample applied to both.
+* Read at 200 ns, as before.
+
+**Predictions** (200 ns lag):
+1. **NuG2 has no folding process.** The pooled zero-shot data give no two-state
+   estimate, or fewer than 10% of resamples succeed: no trajectory connects
+   the basins.
+2. **Chignolin's loosening reads as fast unfolding.** The zero-shot τ_unfold is
+   below MD's 1.99 µs and below the specialist's 2.6 µs (point estimates), and
+   the paired zero-shot − specialist τ_unfold interval excludes 0.
+3. **Chignolin π_F is below MD's 0.79.** The raw folded fraction, 0.72, is
+   already known.
+4. **BBA is slower than the specialist.** Zero-shot t2 is above the
+   specialist's 0.79 µs (point estimate). This is the uncertain one: on the
+   specialists, a high RMSD autocorrelation went with too-fast crossings, not
+   slow ones (see Verdicts above, prediction 7).
