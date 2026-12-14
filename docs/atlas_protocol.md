@@ -443,3 +443,71 @@ rollout endpoint at once, paired on the same chains: scale −0.12, Pearson
 **Change of operating setting.** ATLAS rollouts for ensemble properties use
 `--rollout-lag 25 --rollout-steps 20` (5 ns) from here on. The pre-registered
 1 ns endpoint is still computed and reported next to it, not replaced.
+
+## Zero-shot on the fast folders: pre-registration (2026-12-14)
+
+Written before any rollout. The MSR_cath2 model has already been run zero-shot
+on Chignolin, BBA and NuG2
+([`msr_cath2_protocol.md`](msr_cath2_protocol.md), "Zero-shot on the fast
+folders"). It came out *cold*: about half MD's RMSF amplitude, slow
+decorrelation and no folding transitions. Chignolin was the exception: it
+loosened into a near-native state off MD's landscape, 30% of frames beyond MD's
+7 kT ([`msm.md`](msm.md), zero-shot TICA). Does the ATLAS model
+(`runs/atlas_flowfull/final.pt`, untouched since the amendments above) do the
+same?
+
+| | ATLAS training | MSR_cath2 training | Chignolin | BBA | NuG2 |
+|---|---|---|---|---|---|
+| residues | 38–300 (1st percentile 46) | 51–199 | 10 | 28 | 56 |
+| temperature | 300 K, no temperature input | 300 K, no temperature input | 340 K | 325 K | 350 K |
+| force field | CHARMM36m | amber ff99sb-ildn | CHARMM22* | CHARMM22* | CHARMM22* |
+| lags | 0.2–20 ns | 10–250 ns | | | |
+| trajectory length | 100 ns | µs | | | |
+
+Against MSR_cath2, ATLAS is nearer on force field and size, and 10 ns is
+inside its lag band. It is equally far on temperature. It is farther on
+trajectory length: a 1 µs rollout is 10× the longest ATLAS trajectory.
+
+**Protocol.** Identical to the MSR_cath2 zero-shot runs except for the
+checkpoint:
+* `examples/long_rollout.py runs/atlas_flowfull/final.pt --system
+  {cln025,bba,nug2} --lag 50 --steps 100 --seed {0,1,2} --n-starts {8,8,16}`;
+* 1 µs at 10 ns steps from the same start frames, 32 ODE steps;
+* no guidance, as in the MSR_cath2 and specialist runs.
+
+Outputs go to `runs/zs_atlas/<system>/`. Scoring:
+* `compare_zero_shot.py`, against the specialist and MD;
+* `rmsf_fast_folders.py --every-ns 10`;
+* the TICA out-of-landscape fraction, from `plot_tica.py`.
+
+Seeds are averaged per start, with 95% bootstraps over starts. ATLAS −
+MSR_cath2 differences are paired by start. The three seeds are sampling seeds
+of one trained model.
+
+**Predictions.** 1–6 restate the MSR_cath2 predictions for this checkpoint.
+7–8 compare it with the MSR_cath2 model.
+1. **Chemistry.** Final bond RMS ≤ 0.25 Å on each system (ATLAS validation
+   0.12 Å).
+2. **No blow-up.** On each system, ≤ 5% of model frames lie above the 99th
+   percentile of the held-out MD's CA-RMSD to native. This is less certain
+   than for MSR_cath2: 1 µs is 10× ATLAS's trajectory length, and 5.6% of
+   ATLAS validation replicas drifted beyond 10 Å within 100 ns.
+3. **Cold.** The 10 ns lag-1 RMSD autocorrelation exceeds the paired MD's on
+   all three systems (300 K training, no temperature input).
+4. **Folding.**
+   * BBA folded fraction ≤ 0.10.
+   * NuG2 |model − paired MD| ≤ 0.20, and no NuG2 start folds or unfolds.
+   * Chignolin loosens as the MSR_cath2 model did: its median CA-RMSD is at
+     least 0.3 Å above the paired MD's median (MSR_cath2 1.70 against 0.99 Å).
+     Chignolin is still 4× smaller than the smallest ATLAS chain.
+5. **Specialists are closer.** The paired |mean RMSD − MD| is larger zero-shot
+   than for the specialist on at least 2 of the 3 systems.
+6. **Flexibility profile.** RMSF Pearson r against MD ≥ 0.6 on BBA and NuG2.
+7. **Still cold.** RMSF scale against MD ≤ 0.85 on BBA and NuG2
+   (MSR_cath2: 0.62 and 0.53; specialists 1.13 and 0.86). Temperature, the
+   axis on which ATLAS is no nearer, is the main cause.
+8. **Chignolin off-landscape.** More than 10% of Chignolin frames lie beyond
+   MD's 7 kT in the TICA map (MSR_cath2 30%, specialist 1.2%).
+
+ATLAS − MSR_cath2 differences in RMSF scale, autocorrelation and folded
+fraction are reported with paired intervals, without a predicted direction.
