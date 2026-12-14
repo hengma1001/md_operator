@@ -108,7 +108,12 @@ stratified swarm is the equilibrium test.
   * The left half (3.3 µs, 10.9 Å) is unfolded and partly connected.
 * **The model stays inside MD's landscape.**
   * Chignolin and NuG2: both step sizes stay within MD's 7 kT contour and
-    fill both basins. Neither set visits the NuG2 island; no start was there.
+    fill both basins.
+  * NuG2 island: *corrected 2026-12-14.* This line used to say no start was
+    in the island. Two of the 16 starts (frames 1803045 and 1844250) are.
+    Both specialist sets leave it, while MD stays for the whole window. Of
+    those two starts' frames, 28% stay at IC2 > 3 at 5 ns steps and 6% at
+    1 ns steps. See the zero-shot TICA section below.
   * BBA: the 1 ns set sits more in the folded arm (low IC1) than the 5 ns
     set does, as its over-folding (8.8% vs 3.0%) says.
 
@@ -734,3 +739,65 @@ about 30 min on 2 GPUs at 10 ns steps.
 
 `compare_msm_sets.py` now reports "no paired MSM difference" when a set has
 no two-state estimate, instead of crashing (NuG2 here).
+
+## Zero-shot rollouts on the TICA map (2026-12-14)
+
+![TICA: MD free energy, specialist and zero-shot rollouts on MD's contours](figures/tica_fast_folders_zero_shot.png)
+
+`examples/plot_tica.py project_zs` / `plot_zs`. Rows:
+1. MD free energy, the same as the first figure;
+2. the specialist 1 µs rollouts, subsampled from 5 ns to 10 ns;
+3. the zero-shot MSR_cath2 rollouts, which use 10 ns steps.
+
+The starts are the same frames to within 25 (5 ns), and there are 3 seeds per
+start. This was a descriptive plot, not pre-registered.
+
+The panels quote one number: the fraction of frames in bins MD puts above
+7 kT or never visits. It has a 95% bootstrap over starts, with seeds pooled
+per start. The reference is MD's own 1 µs window after each start at 10 ns
+spacing. That reference is biased low, because those frames are part of the
+landscape. Differences are paired by start (`runs/zs_msr/tica_coverage.json`).
+
+| | MD windows | specialist | zero-shot | zero-shot − specialist | zero-shot − MD |
+|---|---|---|---|---|---|
+| Chignolin | 0.4% | 1.2% | 30.1% [24.5, 37.0] | +29.0 [+23.3, +35.7] | +29.8 [+24.2, +36.3] |
+| BBA | 0.2% | 3.8% | 2.1% [0.2, 5.4] | −1.7 [−4.0, +1.7] | +1.8 [+0.2, +4.7] |
+| NuG2 | 3.3% | 9.2% | 18.8% [9.0, 31.0] | +9.6 [+1.5, +18.7] | +15.4 [+7.9, +24.4] |
+
+**Chignolin's loosening is off MD's landscape.** The RMSD analysis put
+almost no zero-shot frames above MD's p99, but in contact space 30% of them
+fall where MD has at most 7 kT of support.
+* All 8 starts contribute, at 20–52% each.
+* The zero-shot folded basin is shifted up from MD's, to IC2 ≈ +0.3 against
+  −0.2.
+* It smears towards IC2 1–2 between the folded basin and the folded-set
+  path, and past MD's low-IC1 edge.
+* The loosened states are therefore not the 1.5–3 Å states MD visits on its
+  way out. They are a different near-native ensemble with a similar RMSD.
+  This fits the size-extrapolation reading: a 10-residue peptide is far below
+  the MSR_cath2 training domains.
+
+**BBA stays inside, but does not reach either end.** The zero-shot model's
+out-of-landscape fraction is about the specialist's. It fills the unfolded
+basin and the middle of the folded arm. It never reaches the deep folded tip
+(IC1 < −1.8) or the second unfolded direction along IC2. This matches its
+near-zero folded fraction and its 205 µs τ_fold.
+
+**NuG2: the zero-shot model holds the island; the specialist leaves it.**
+Starts 14 and 15 begin in the end-of-trajectory island (IC2 ≈ 4), and MD
+stays there for the whole 1 µs.
+* Fraction of frames at IC2 > 3: zero-shot 95% and 81%; specialist 41% and
+  8%.
+* Zero-shot frames in the island spread wider than MD's 14 µs of sampling
+  there, so 69% and 84% of them count as outside.
+  * MD's 7 kT region is thin there, so part of this is the reference, not
+    the model.
+* The other 14 starts are 1–19% outside. Unfolded starts stay unfolded, with
+  no crossing, as the MSM section found.
+
+**Reading.** On this map the zero-shot model is MD-like on BBA's unfolded
+side and on NuG2's island. On Chignolin it is not: the loosened state is
+the zero-shot model's largest failure here, and RMSD alone hid it.
+
+Single trained model; 8, 8 and 16 starts.
+
