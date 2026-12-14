@@ -167,3 +167,20 @@ ratio is 0.98. At 250 ns it is 0.90. The model's 10 → 250 ns ratio is 1.26
 against MD's 1.43 on these domains, so the lag fraction is 60%, the same as on
 ATLAS. Over 1 µs the model's median CA-RMSD from the start is 2.75 Å, against
 2.46 Å for MD; the 95th percentiles are 5.5 and 5.3 Å. Nothing came apart.
+
+![RMSF profiles](figures/msr_cath2_rmsf_profiles.png)
+
+*CA RMSF on six validation domains: two from each tercile of domain-mean MD
+RMSF, each near its tercile's median r and scale. Typical cases, not the best.
+Blue line: MD runs 1–3, the reference used for every number above. Orange: the
+model, whose rollouts start from those runs. Band: 10th–90th percentile over
+disjoint 3-run sets from runs 4 onward (12–13 sets). "In band" is the fraction
+of residues where the model is inside the band; another MD set would score
+about 80% by construction. Made by `examples/plot_rmsf_profiles.py`.*
+
+In the rigid and middle domains, the model sits 0.3–0.5 Å above MD along the
+whole core and follows the peaks. This is the floor of motion described above,
+not a misplaced loop. In the flexible domains it tracks MD, including the large
+loops of 2x3fA01. For 5d1oA01 the model follows runs 1–3, but the other runs
+are more flexible in the 40s and at the C-terminus. The rollouts inherit their
+start structures and do not reach in 1 µs what other starts show.
