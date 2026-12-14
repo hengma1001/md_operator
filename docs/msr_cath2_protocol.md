@@ -298,3 +298,24 @@ It cannot reproduce folding or unfolding kinetics at another temperature. That
 needs a temperature input and training data that contain transitions.
 Specialists trained on each system's own MD remain closer on NuG2, and are
 indistinguishable from the zero-shot model on BBA and Chignolin at 8 starts.
+
+![Zero-shot RMSD traces](figures/zero_shot_fast_folders_rmsd.png)
+
+*CA-RMSD to the native structure. One row per system; four starts per system,
+evenly spaced through its starts (not picked). Each panel shows the paired MD,
+the specialist (seed 0) and the zero-shot model (seed 0). All three traces are
+drawn every 10 ns, because MD at 0.2 ns looks jumpier from the sampling alone.
+Right: distributions over all held-out MD frames and every frame of every seed.
+The folded percentages there use the whole held-out MD, not the paired windows
+in the table. Made by `examples/plot_zero_shot_rmsd.py`.*
+
+The traces show the summary statistics directly:
+* **NuG2:** the zero-shot model sits flatter than MD both in the folded state
+  and in the unfolded start (start 13). There it drifts to a more compact
+  7–8 Å, while MD ranges over 9–18 Å.
+* **BBA:** the zero-shot model wanders less than MD and the specialist, and
+  piles up near 8–9 Å.
+* **Chignolin:** start 3 is the unfolded start, where MD and the specialist
+  refold within about 100 ns and the zero-shot model stays at 2.5–4 Å. Starts
+  5 and 7 show folded starts loosening to about 2–3 Å, a state MD visits only
+  in passing.
