@@ -220,3 +220,84 @@ def test_load_coordinates_rejects_a_non_trajectory_array(tmp_path):
     np.save(tmp_path / "flat.npy", np.zeros((10, 4)))
     with pytest.raises(ValueError, match=r"\[T, A, 3\]"):
         load_coordinates(tmp_path / "flat.npy")
+
+
+@pytest.mark.unit
+def test_group_size_keeps_consecutive_indices_on_one_source(system):
+    """What makes the lazily built system cache worth having."""
+    srcs = [
+        TrajectorySource(coords=brownian_trajectory(60, system), system=system, frame_interval_ps=2.0,
+                         temperature_k=300.0, name=f"s{i}")
+        for i in range(8)
+    ]
+    ds = WindowDataset(srcs, history_len=2, lag_frames_min=1, lag_frames_max=10, seed=0, group_size=4)
+    picked = [ds[i]["source_index"] for i in range(40)]
+    for g in range(10):
+        assert len(set(picked[4 * g: 4 * g + 4])) == 1, "a group straddles sources"
+    assert len(set(picked)) > 1, "every group drew the same source"
+
+
+@pytest.mark.unit
+def test_grouped_batch_sampler_batches_whole_groups_without_overlap():
+    from md_operator.data.trajectory import GroupedBatchSampler
+
+    s = GroupedBatchSampler(1000, 8, 64, seed=3)
+    batches = list(s)
+    assert len(batches) == len(s) == 1000 // 8 * 8 // 64
+    assert all(len(b) == 64 for b in batches)
+    flat = [i for b in batches for i in b]
+    assert len(set(flat)) == len(flat)
+    # 64 items from groups of 8 touch 8 systems, not 64
+    assert max(len({i // 8 for i in b}) for b in batches) == 8
+
+
+@pytest.mark.unit
+def test_grouped_batch_sampler_handles_a_batch_smaller_than_a_group():
+    from md_operator.data.trajectory import GroupedBatchSampler
+
+    batches = list(GroupedBatchSampler(1000, 8, 4, seed=3))
+    assert all(len(b) == 4 for b in batches)
+    assert max(len({i // 8 for i in b}) for b in batches) == 1
+
+
+@pytest.mark.unit
+def test_grouped_batch_sampler_shards_by_group_and_reshuffles_per_epoch():
+    from md_operator.data.trajectory import GroupedBatchSampler
+
+    seen = []
+    for rank in range(4):
+        s = GroupedBatchSampler(10_000, 8, 16, rank=rank, world_size=4, seed=1)
+        seen.append({i for b in s for i in b})
+        assert len(s) == 10_000 // 8 // 4 * 8 // 16
+    for a in range(4):
+        for b in range(a + 1, 4):
+            assert not seen[a] & seen[b], "ranks share windows"
+
+    s = GroupedBatchSampler(1000, 8, 64, seed=1)
+    first = list(s)
+    s.set_epoch(1)
+    assert list(s) != first
+
+
+@pytest.mark.unit
+def test_loguniform_lag_never_leaves_the_band(system):
+    """`hi + 0.999` rounds up to `hi + 1`, which has no legal start on a
+    trajectory of exactly span(hi) + 1 frames -- the mixture has thousands."""
+    src = TrajectorySource(coords=brownian_trajectory(400, system), system=system,
+                           frame_interval_ps=2.0, temperature_k=300.0, name="toy")
+    ds = WindowDataset([src], history_len=2, lag_frames_min=1, lag_frames_max=25, seed=0)
+    rng = np.random.default_rng(0)
+    draws = [ds._draw_lag(rng, (1, 25)) for _ in range(20_000)]
+    assert min(draws) == 1 and max(draws) == 25
+
+
+@pytest.mark.unit
+def test_a_trajectory_exactly_one_frame_longer_than_its_window_is_usable(system):
+    """The boundary case the clamp exists for: 51 frames, band [1, 25], 2-frame
+    history -- span(25) = 50, so start must be 0 and lag must not exceed 25."""
+    src = TrajectorySource(coords=brownian_trajectory(51, system), system=system,
+                           frame_interval_ps=2.0, temperature_k=300.0, name="edge")
+    ds = WindowDataset([src], history_len=2, lag_frames_min=1, lag_frames_max=25, seed=0)
+    for i in range(2000):
+        item = ds[i]
+        assert item["history"].shape[0] == 2

@@ -31,7 +31,7 @@ from torch.utils.data import DataLoader, DistributedSampler
 
 from .. import parallel
 from ..config import MDOperatorConfig
-from ..data.trajectory import WindowDataset, collate_windows
+from ..data.trajectory import GroupedBatchSampler, WindowDataset, collate_windows
 from ..model.propagator import MDPropagator, rekey_legacy_spectral
 from .loss import LossConfig, OperatorFlowLoss
 
@@ -171,14 +171,35 @@ class Trainer:
 
     # ------------------------------------------------------------- plumbing --
     def _loader(self, dataset: WindowDataset, shuffle: bool, distributed: bool = False) -> DataLoader:
-        """``distributed`` gives each rank its own slice, at ``batch_size / world`` per rank."""
+        """``distributed`` gives each rank its own slice, at ``batch_size / world`` per rank.
+
+        A mixture dataset sets ``group_size > 1`` so that neighbouring indices share
+        a trajectory; that only pays off if the batching keeps neighbours together,
+        so it gets :class:`GroupedBatchSampler` (which shards across ranks itself)
+        in place of shuffling and :class:`DistributedSampler`.
+        """
         sources = dataset.sources
+        world = self.world if distributed and self.world > 1 else 1
+        per_rank = self.cfg.batch_size // world
+        if getattr(dataset, "group_size", 1) > 1:
+            batcher = GroupedBatchSampler(
+                len(dataset), dataset.group_size, per_rank,
+                rank=parallel.rank() if world > 1 else 0, world_size=world,
+                shuffle=shuffle, seed=self.cfg.seed,
+            )
+            return DataLoader(
+                dataset,
+                batch_sampler=batcher,
+                num_workers=self.cfg.num_workers,
+                collate_fn=lambda b: collate_windows(b, sources),
+                persistent_workers=self.cfg.num_workers > 0,
+            )
         sampler = None
-        if distributed and self.world > 1:
+        if world > 1:
             sampler = DistributedSampler(dataset, shuffle=shuffle, seed=self.cfg.seed, drop_last=True)
         return DataLoader(
             dataset,
-            batch_size=self.cfg.batch_size // (self.world if sampler is not None else 1),
+            batch_size=per_rank,
             shuffle=shuffle and sampler is None,
             sampler=sampler,
             num_workers=self.cfg.num_workers,
@@ -244,8 +265,10 @@ class Trainer:
         epoch = 0
 
         while self.step < self.cfg.steps:
-            if isinstance(loader.sampler, DistributedSampler):
-                loader.sampler.set_epoch(epoch)
+            for s_ in (loader.batch_sampler, loader.sampler):
+                if hasattr(s_, "set_epoch"):
+                    s_.set_epoch(epoch)
+                    break
             epoch += 1
             for batch in loader:
                 if self.step >= self.cfg.steps:

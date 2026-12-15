@@ -1,0 +1,12 @@
+# one_cath1 production validation systems. Built by examples/build_prod_split.py.
+cath1_1c75A00
+cath1_1iz6A02
+cath1_1ldjA06
+cath1_1w0tA00
+cath1_2bh1X00
+cath1_2cg5B00
+cath1_2dkzA01
+cath1_2f48A03
+cath1_3e6zX01
+cath1_3goxA01
+cath1_4jriB00

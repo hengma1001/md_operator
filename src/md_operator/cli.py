@@ -162,6 +162,137 @@ def _build_atlas_sources(spec: dict):
     return build(train_chains), build(val_chains), split
 
 
+def _read_names(path: str | Path) -> set[str]:
+    """First whitespace token per non-comment line of a name list."""
+    return {ln.split()[0] for ln in Path(path).read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")}
+
+
+def _chain_sources(chain: dict, dataset: str, lag_min, lag_max, heavy: dict | None):
+    """Build one :class:`TrajectorySource` per run of a manifest entry.
+
+    Two run shapes are understood. ``path`` is a ``.npy`` of ``[T, A, 3]``
+    Angstrom, written by the ``prepare_*`` scripts. ``h5`` is a lazy mdCATH-style
+    reference -- ``(file, domain, temperature_k, replica)`` -- which is read a
+    window at a time instead of being converted, because converting mdCATH would
+    cost roughly 900 GB. Both end up as the same array-like interface.
+    """
+    import numpy as np
+
+    from .data.mdcath import MDCathTrajectory
+    from .data.trajectory import TrajectorySource
+
+    # The system is NOT built here: ~20,000 of them at ~4 MB and ~70 ms each
+    # would cost ~49 GB and ~25 minutes per rank before the first step. The
+    # topology path is carried instead and the system is built on first use,
+    # cached by path (see TrajectorySource.get_system).
+    n_atoms = int(chain["n_atoms"])
+    out = []
+    for k, run in enumerate(chain["runs"], start=1):
+        if "h5" in run:
+            if heavy is None:
+                raise ValueError(f"{dataset}: h5-backed runs need heavy_indices.npz in the prepared dir")
+            idx = np.asarray(heavy[chain["name"]], dtype=np.int64)
+            n = len(idx)
+            coords = MDCathTrajectory(
+                run["h5"], run["domain"], int(run["temperature_k"]), int(run["replica"]),
+                {"num_slots": n, "heavy_indices": idx, "gather_md_row": np.arange(n),
+                 "slot_index": np.arange(n), "n_frames": int(run["n_frames"])},
+            )
+            name = f"{chain['name']}_T{int(run['temperature_k'])}_r{run['replica']}"
+            temperature = float(run["temperature_k"])
+        else:
+            coords = np.load(run["path"], mmap_mode="r")
+            name, temperature = f"{chain['name']}_r{k}", float(run.get("temperature_k", chain["temperature_k"]))
+        if coords.shape[1] != n_atoms:
+            raise ValueError(f"{name}: {coords.shape[1]} atoms, manifest says {n_atoms}")
+        out.append(TrajectorySource(
+            coords=coords, system=None, topology=chain["topology"],
+            frame_interval_ps=float(chain["frame_interval_ps"]),
+            temperature_k=temperature, name=name, dataset=dataset,
+            lag_frames_min=lag_min, lag_frames_max=lag_max,
+        ))
+    return out
+
+
+def _build_mixture_sources(spec: list[dict]):
+    """Turn a ``datasets:`` list into ``(train_sources, val_sources, split)``.
+
+    Each entry names a prepared directory (any ``manifest.json`` in the format
+    the ``prepare_*`` scripts write) plus the lag band, in frames, that its
+    frame interval supports, and a ``weight``: the share of training windows
+    that corpus should supply. Weights matter because the corpora were chunked
+    very differently -- 40,963 MSR_cath2 runs against 3,915 ATLAS ones -- so
+    sampling runs uniformly would hand MSR_cath2 most of every batch for
+    reasons that have nothing to do with how much it should contribute.
+
+    The weight is spread evenly over that corpus's trajectories, so within a
+    corpus every run is equally likely and across corpora the shares are the
+    ones configured.
+
+    Membership comes from explicit ``train_list`` / ``val_list`` files rather
+    than a seeded permutation, because several of these corpora overlap
+    (173 CATH domains are in both mdCATH and MSR_cath2) and the split has to be
+    resolved once, globally, and be auditable. ``examples/build_prod_split.py``
+    writes them.
+    """
+    import numpy as np
+
+    train, val, split = [], [], {}
+    for entry in spec:
+        name = entry["name"]
+        prepared = Path(entry["prepared_dir"])
+        manifest = json.loads((prepared / "manifest.json").read_text(encoding="utf-8"))
+        heavy = None
+        if (prepared / "heavy_indices.npz").exists():
+            heavy = np.load(prepared / "heavy_indices.npz")
+        lo, hi = entry.get("lag_frames_min"), entry.get("lag_frames_max")
+        chains = [c for c in manifest["chains"]
+                  if int(entry.get("min_residues", 0)) <= c["n_residues"] <= int(entry.get("max_residues", 10**9))]
+        by_name = {c["name"]: c for c in chains}
+        train_names = sorted(by_name.keys() & _read_names(entry["train_list"])) if entry.get("train_list") \
+            else sorted(by_name.keys())
+        val_names = sorted(by_name.keys() & _read_names(entry["val_list"])) if entry.get("val_list") else []
+        train_names = [n for n in train_names if n not in set(val_names)]
+
+        t_src, v_src = [], []
+        for n in train_names:
+            t_src += _chain_sources(by_name[n], name, lo, hi, heavy)
+        for n in val_names:
+            v_src += _chain_sources(by_name[n], name, lo, hi, heavy)
+        w = float(entry.get("weight", 1.0))
+        for src in t_src:
+            src.weight = w / max(len(t_src), 1)
+        for src in v_src:
+            src.weight = w / max(len(v_src), 1)
+        train += t_src
+        val += v_src
+        split[name] = {"train": train_names, "val": val_names,
+                       "n_train_runs": len(t_src), "n_val_runs": len(v_src),
+                       "dropped_by_length": len(manifest["chains"]) - len(chains)}
+        frames = sum(s.num_frames for s in t_src)
+        print(f"[md-operator] {name}: {len(train_names)} train / {len(val_names)} val systems, "
+              f"{len(t_src)} train runs, {frames / 1e6:.1f}M frames, weight {w}, lag frames [{lo}, {hi}]")
+    return train, val, split
+
+
+def _report_mixture_shares(spec: list[dict], dataset) -> None:
+    """Print the realized share of each corpus next to the configured one."""
+    import numpy as np
+
+    share: dict[str, float] = {}
+    w = np.array([float(s.weight) for s in dataset.sources], dtype=np.float64)
+    w /= w.sum()
+    for src, p in zip(dataset.sources, w):
+        share[src.dataset] = share.get(src.dataset, 0.0) + float(p)
+    total = sum(float(e.get("weight", 1.0)) for e in spec) or 1.0
+    for entry in spec:
+        want = float(entry.get("weight", 1.0)) / total
+        got = share.get(entry["name"], 0.0)
+        flag = "  <-- drifted" if abs(got - want) > 0.01 else ""
+        print(f"[md-operator] mixture {entry['name']:>16}: configured {want:.3f}  realized {got:.3f}{flag}")
+
+
 def cmd_train(args: argparse.Namespace) -> int:
     """Build the dataset and model from a YAML spec and run the trainer."""
     import torch
@@ -186,7 +317,12 @@ def cmd_train(args: argparse.Namespace) -> int:
     train_cfg.device = parallel.init(train_cfg.device)
 
     window = spec.get("window", {})
-    if "mdcath" in spec:
+    if "datasets" in spec:
+        sources, val_sources, split = _build_mixture_sources(spec["datasets"])
+        if parallel.is_main():
+            Path(train_cfg.out_dir).mkdir(parents=True, exist_ok=True)
+            (Path(train_cfg.out_dir) / "dataset_split.json").write_text(json.dumps(split, indent=1), encoding="utf-8")
+    elif "mdcath" in spec:
         sources, val_sources = _build_mdcath_sources(spec["mdcath"])
     elif "atlas" in spec:
         sources, val_sources, split = _build_atlas_sources(spec["atlas"])
@@ -200,6 +336,12 @@ def cmd_train(args: argparse.Namespace) -> int:
     val_dataset = (
         WindowDataset(val_sources, history_len=model_cfg.history_len, seed=1234, **window) if val_sources else None
     )
+    if "datasets" in spec and parallel.is_main():
+        # Weights are assigned per corpus and then spread over its runs, but
+        # WindowDataset drops runs too short for their lag band *after* that,
+        # which quietly rescales the shares. Report what the mixture actually
+        # is, so the configured number is never mistaken for the realized one.
+        _report_mixture_shares(spec["datasets"], dataset)
 
     # Seed before building the model, not only in Trainer.train(): otherwise the
     # initial weights come off an unseeded generator and differ on every launch,

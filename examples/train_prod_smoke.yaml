@@ -1,0 +1,166 @@
+# Smoke test for the production mixture: the SAME datasets block as
+# examples/train_prod.yaml, with the training knobs shrunk so the whole
+# pipeline -- HDF5-backed mdCATH runs, .npy corpora, per-corpus lag bands,
+# weighted grouped sampling, lazily built systems, temperature conditioning --
+# runs end to end in a couple of minutes on one GPU.
+#
+#   CUDA_VISIBLE_DEVICES=3 python -m md_operator.cli train \
+#       examples/train_prod_smoke.yaml --from-scratch
+#
+# Generated from train_prod.yaml; regenerate it when that file changes.
+
+datasets:
+  # ---- the temperature axis, and the bulk of the frames ------------------
+  # Read lazily from HDF5: converting mdCATH to .npy would cost ~900 GB and
+  # this filesystem has ~2 TB free. prepare_mdcath.py writes only heavy-atom
+  # topologies and an index.
+  - name: mdcath
+    prepared_dir: data/mdcath
+    weight: 0.35
+    # 1-100 frames == 1-100 ns. Replicas are ~440 frames, so the widest
+    # window (2 x 100) still leaves ~240 start points.
+    lag_frames_min: 1
+    lag_frames_max: 100
+    max_residues: 140
+    train_list: data/splits_prod/mdcath_train.txt
+    val_list: data/splits_prod/mdcath_val.txt
+
+  # ---- the longest sampling per protein at 300 K -------------------------
+  - name: msr_cath2
+    prepared_dir: data/msr_cath2
+    weight: 0.25
+    # 1-25 frames == 10-250 ns. A run is 101 frames; 2 x 25 leaves 51 starts.
+    lag_frames_min: 1
+    lag_frames_max: 25
+    max_residues: 140
+    train_list: data/splits_prod/msr_cath2_train.txt
+    val_list: data/splits_prod/msr_cath2_val.txt
+
+  # ---- the only sub-nanosecond lags, and a second force field ------------
+  - name: atlas
+    prepared_dir: data/atlas
+    weight: 0.20
+    # 1-100 frames == 0.2-20 ns. Runs are 501 frames.
+    lag_frames_min: 1
+    lag_frames_max: 100
+    max_residues: 140
+    train_list: data/splits_prod/atlas_train.txt
+    val_list: data/splits_prod/atlas_val.txt
+
+  # ---- folding and unfolding transitions ---------------------------------
+  # Weighted well above its size: 0.4M frames of the mixture's ~67M, but the
+  # only place the model sees a protein leave or enter its folded basin.
+  - name: megasim_wt
+    prepared_dir: data/megasim_wt
+    weight: 0.10
+    # 1-25 frames == 10-250 ns. Runs are 100 frames.
+    lag_frames_min: 1
+    lag_frames_max: 25
+    max_residues: 140
+    train_list: data/splits_prod/megasim_wt_train.txt
+    val_list: data/splits_prod/megasim_wt_val.txt
+
+  # ---- sequence diversity: 21k point mutants -----------------------------
+  - name: megasim_mutants
+    prepared_dir: data/megasim_mutants
+    weight: 0.07
+    # 1-25 frames == 10-250 ns. Runs are ~90 frames, one per mutant.
+    lag_frames_min: 1
+    lag_frames_max: 25
+    max_residues: 140
+    train_list: data/splits_prod/megasim_mutants_train.txt
+    val_list: data/splits_prod/megasim_mutants_val.txt
+
+  # ---- long 300 K sampling on 50 CATH domains ----------------------------
+  - name: one_cath1
+    prepared_dir: data/one_cath1
+    weight: 0.03
+    # 1-100 frames == 10-1000 ns, the longest lag in the mixture. Runs are
+    # either 50 or 501 frames, so every band from 25 to 100 keeps the same
+    # 84% of runs -- the long one is free.
+    lag_frames_min: 1
+    lag_frames_max: 100
+    max_residues: 140
+    train_list: data/splits_prod/one_cath1_train.txt
+    val_list: data/splits_prod/one_cath1_val.txt
+
+model:
+  target: displacement
+  # Set from examples/mixture_report.py: the weight-weighted RMS of each
+  # corpus's superposed heavy-atom displacement over the band it is trained on.
+  # Re-run that script if the weights or bands change -- it is not a guess and
+  # it should not be carried over from the single-corpus configs (ATLAS 2.8,
+  # MSR_cath2 2.5), which are far below what the hot mdCATH replicas move.
+  sigma_data: 5.2
+  history_len: 2
+
+  lag_conditioning: true
+  # 10 ns, near the geometric mean of the mixture's span: 0.2 ns (ATLAS, one
+  # frame) to 1000 ns (ONE_cath1, 100 frames).
+  lag_ref_ps: 10000.0
+
+  # The point of this run. 295 K (megasim), 300 K (ATLAS, MSR_cath2,
+  # ONE_cath1) and 320-450 K (mdCATH) are all present, so the head has a real
+  # signal to fit instead of a constant.
+  temperature_conditioning: true
+  temperature_ref_k: 300.0
+  temperature_scale_k: 100.0
+
+  self_conditioning: true
+  superpose_window: true
+  # No ESMFold2 trunk cache exists for ATLAS or megasim, and the cache that
+  # exists for mdCATH is 314 GB and keyed to a different atom order. One
+  # conditioning path for every corpus, so: the in-package encoder.
+  learned_topology_conditioning: true
+  state_position_scale: 16.0
+  state_velocity_scale: 5.2
+
+window:
+  # Per-corpus bands are set above; these are the fallback for a source that
+  # does not carry its own.
+  lag_frames_min: 1
+  lag_frames_max: 25
+  lag_sampling: loguniform
+  history_spacing: lag
+  # Consecutive windows share a trajectory, so a 64-window batch touches 8
+  # systems rather than 64. Systems are built lazily and cached by path; 64
+  # random draws from ~20,000 systems would miss the cache every time and
+  # spend ~70 ms each rebuilding. It also cuts padding waste, since grouped
+  # windows are the same size.
+  group_size: 8
+  # mdCATH replicas run ~130-450 frames and a few cannot hold the widest
+  # window; drop those rather than aborting a multi-day run over them.
+  drop_short: true
+
+loss:
+  # flow_full, the recipe validated on BBA and carried through ATLAS and
+  # MSR_cath2 (docs/flow_ab_protocol.md).
+  weighting: velocity
+  time_dist: logitnormal_t
+  p_mean: 0.0
+  p_std: 1.0
+  self_cond_prob: 0.5
+  bond_weight: 0.05
+  semigroup_weight: 0.0
+
+train:
+  # 200k steps x 64 windows = 12.8M windows. Twice the ATLAS and MSR_cath2
+  # runs, for ~17x their combined frames. Checkpoints every 10k so a shorter
+  # run can be scored if 200k proves unnecessary -- on ATLAS, 50k matched 100k
+  # on every endpoint.
+  steps: 12
+  batch_size: 4
+  lr: 1.0e-4
+  new_head_lr_multiplier: 10.0
+  warmup_steps: 2
+  grad_clip: 1.0
+  ema_decay: 0.999
+  amp_dtype: bfloat16
+  num_workers: 2
+  log_every: 1
+  val_every: 6
+  val_batches: 2
+  ckpt_every: 100000
+  out_dir: runs/prod_smoke
+  seed: 0
+  device: cuda

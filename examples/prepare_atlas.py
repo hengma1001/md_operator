@@ -41,8 +41,8 @@ def _kabsch_rmsd(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.sqrt(((b_rot - a) ** 2).sum(-1).mean(-1))
 
 
-def _one(job: tuple[str, str]) -> dict:
-    chain_dir, out = Path(job[0]), Path(job[1])
+def _one(job: tuple[str, str, bool]) -> dict:
+    chain_dir, out, resume = Path(job[0]), Path(job[1]), (job[2] if len(job) > 2 else False)
     import mdtraj as md
 
     from md_operator.data.features import from_pdb
@@ -53,16 +53,20 @@ def _one(job: tuple[str, str]) -> dict:
     heavy = md.load(str(top)).topology.select("not element H")
     runs, disp = [], {lag: [] for lag in LAGS}
     for k, xtc in enumerate(sorted((chain_dir / "trajs").glob("*.xtc")), start=1):
-        traj = md.load(str(xtc), top=str(top))
-        xyz = (traj.xyz[:, heavy] if traj.n_atoms != len(heavy) else traj.xyz) * 10.0
+        path = out / f"{chain_dir.name}_r{k}.npy"
+        if resume and path.exists():
+            xyz = np.load(path, mmap_mode="r")
+        else:
+            traj = md.load(str(xtc), top=str(top))
+            xyz = (traj.xyz[:, heavy] if traj.n_atoms != len(heavy) else traj.xyz) * 10.0
         if xyz.shape[1] != system.num_atoms:
             raise ValueError(f"{xtc}: {xyz.shape[1]} atoms, topology heavy atoms {system.num_atoms}")
-        path = out / f"{chain_dir.name}_r{k}.npy"
-        np.save(path, xyz.astype(np.float32))
+        if not path.exists():
+            np.save(path, xyz.astype(np.float32))
         runs.append({"path": str(path), "n_frames": int(xyz.shape[0])})
         for lag in LAGS:
             starts = np.arange(0, xyz.shape[0] - lag, max(1, (xyz.shape[0] - lag) // 50))
-            disp[lag].append(_kabsch_rmsd(xyz[starts], xyz[starts + lag]))
+            disp[lag].append(_kabsch_rmsd(np.asarray(xyz[starts]), np.asarray(xyz[starts + lag])))
     return {
         "name": chain_dir.name,
         "topology": str(top),
@@ -81,6 +85,8 @@ def main() -> None:
     parser.add_argument("--out", required=True)
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--limit", type=int, default=None, help="first N chains only (smoke test)")
+    parser.add_argument("--resume", action="store_true",
+                        help="reuse .npy files that already exist; converts only chains not yet written")
     args = parser.parse_args()
 
     out = Path(args.out)
@@ -88,7 +94,7 @@ def main() -> None:
     chains = sorted(p for p in Path(args.atlas_dir).iterdir() if (p / "dataset.json").exists())[: args.limit]
     entries, failed = [], []
     with ProcessPoolExecutor(args.workers) as pool:
-        futures = {pool.submit(_one, (str(c), str(out))): c.name for c in chains}
+        futures = {pool.submit(_one, (str(c), str(out), args.resume)): c.name for c in chains}
         for i, (fut, name) in enumerate(futures.items(), start=1):
             try:
                 entries.append(fut.result())

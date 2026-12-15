@@ -1,0 +1,63 @@
+{
+ "rule": "held out, benchmarked or sealed anywhere -> never trained anywhere",
+ "never_train_canonical": 7694,
+ "corpora": {
+  "mdcath": {
+   "n_in_manifest": 5398,
+   "n_train": 4836,
+   "n_val": 496,
+   "n_dropped_from_train": 6,
+   "dropped_reasons": {
+    "msr_cath2 val": 6
+   },
+   "n_split_names_not_in_manifest": 0
+  },
+  "msr_cath2": {
+   "n_in_manifest": 1040,
+   "n_train": 989,
+   "n_val": 49,
+   "n_dropped_from_train": 1,
+   "dropped_reasons": {
+    "one_cath1 heldout": 1
+   },
+   "n_split_names_not_in_manifest": 1
+  },
+  "one_cath1": {
+   "n_in_manifest": 50,
+   "n_train": 38,
+   "n_val": 11,
+   "n_dropped_from_train": 0,
+   "dropped_reasons": {},
+   "n_split_names_not_in_manifest": 1
+  },
+  "atlas": {
+   "n_in_manifest": 1305,
+   "n_train": 934,
+   "n_val": 40,
+   "n_dropped_from_train": 0,
+   "dropped_reasons": {},
+   "n_split_names_not_in_manifest": 0
+  },
+  "megasim_wt": {
+   "n_in_manifest": 549,
+   "n_train": 289,
+   "n_val": 40,
+   "n_dropped_from_train": 0,
+   "dropped_reasons": {},
+   "n_split_names_not_in_manifest": 166
+  },
+  "megasim_mutants": {
+   "n_in_manifest": 21458,
+   "n_train": 12681,
+   "n_val": 50,
+   "n_dropped_from_train": 0,
+   "dropped_reasons": {},
+   "n_split_names_not_in_manifest": 0
+  }
+ },
+ "overlaps": {
+  "mdcath&msr_cath2": 173,
+  "mdcath&one_cath1": 42,
+  "msr_cath2&one_cath1": 16
+ }
+}
