@@ -595,3 +595,38 @@ The ATLAS model is the warmer of the two zero-shot models. On BBA it gets
 MD's amplitude. On Chignolin it overshoots into unfolding. On every system it
 keeps the same excess memory as the MSR_cath2 model. Neither model replaces
 a specialist for kinetics.
+
+### RMSD traces (2026-12-15)
+
+![Zero-shot RMSD traces: MD, MSR_cath2 and ATLAS](figures/zero_shot_atlas_fast_folders_rmsd.png)
+
+*CA-RMSD to the native structure, one row per system. Four starts per system,
+each panel showing the paired MD and both zero-shot models (seed 0), all drawn
+every 10 ns. The specialist is left out; it is in the earlier figure
+([`msr_cath2_protocol.md`](msr_cath2_protocol.md)). Right: distributions over
+all held-out MD frames and every frame of every seed, so the folded
+percentages there use the whole held-out MD, not the paired windows. Made by
+`examples/plot_zero_shot_rmsd.py --specialist none --second
+'runs/zs_atlas/{system}' --starts span`.*
+
+**The starts shown differ from the earlier figure.** That one steps by
+`n // 4`, which never reaches the last start. This one takes four evenly
+spaced from the first start to the last (`--starts span`), so NuG2's start 16
+is one of the two end-of-trajectory island starts. Neither rule picks. The
+earlier figure re-renders byte-identical from the default options.
+
+What the traces show:
+* **Chignolin.** The ATLAS model (magenta) leaves the folded band in every
+  panel and ranges over 2–8 Å, where MD (blue) sits below 1.5 Å and the
+  MSR_cath2 model (green) hovers at 2–3 Å on the threshold. Start 3 is the
+  unfolded start: MD refolds within about 130 ns and stays, the MSR_cath2
+  model stays at ~3 Å, and the ATLAS model never comes back. The two failure
+  modes are side by side here, loosening against unfolding.
+* **BBA.** The ATLAS model's trace has about MD's amplitude, swinging over
+  5–12 Å, while the MSR_cath2 model's is visibly flatter. This is the RMSF
+  scale difference (1.01 against 0.62) in the time domain.
+* **NuG2.** Start 11 is an unfolded start: MD climbs to 9–11 Å, and the ATLAS
+  model slides the other way, down to 4 Å by 600 ns. Start 16 is an island
+  start: the ATLAS model drops below 2.5 Å within 200 ns and stays, while MD
+  and the MSR_cath2 model stay near 3 Å. These are the two behaviours behind
+  the strict miss on prediction 4.
