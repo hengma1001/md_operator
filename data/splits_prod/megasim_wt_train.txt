@@ -82,16 +82,6 @@ mswt_2D1U__dispU
 mswt_2D1U__ff14sbF
 mswt_2GP8__dispF
 mswt_2GP8__dispU
-mswt_2HBB__dispU
-mswt_2HBB__ff14sbF
-mswt_2HBB_pross4__dispF
-mswt_2HBB_pross4__dispU
-mswt_2HBB_pross6__dispF
-mswt_2HBB_pross6__dispU
-mswt_2HBB_pross7__dispF
-mswt_2HBB_pross7__dispU
-mswt_2HBB_pross9__dispU
-mswt_2HBB_pross9__ff14sbF
 mswt_2JTV__dispF
 mswt_2JTV__dispU
 mswt_2JVD__dispU
@@ -164,8 +154,6 @@ mswt_2RU9__dispU
 mswt_2RU9__ff14sbF
 mswt_2WNM__dispF
 mswt_2WNM__dispU
-mswt_2WXC__dispU
-mswt_2WXC__ff14sbF
 mswt_3CQT__dispF
 mswt_3CQT__dispU
 mswt_3DKM__dispF

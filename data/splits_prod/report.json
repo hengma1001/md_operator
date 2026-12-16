@@ -1,8 +1,8 @@
 {
  "rule": "held out, benchmarked or sealed anywhere -> never trained anywhere",
- "never_train_canonical": 7695,
+ "never_train_canonical": 7996,
  "eval_homology": {
-  "chignolin_CLN025": {
+  "chignolin": {
    "test": "containment",
    "query_len": 10,
    "cut": 0.9,
@@ -12,7 +12,17 @@
    "n_excluded_by_corpus": {},
    "excluded": []
   },
-  "bba_1FME": {
+  "trp_cage": {
+   "test": "smith-waterman",
+   "query_len": 20,
+   "cut": 0.4,
+   "median": 0.1,
+   "best_below_cut": 0.375,
+   "n_excluded": 0,
+   "n_excluded_by_corpus": {},
+   "excluded": []
+  },
+  "bba": {
    "test": "smith-waterman",
    "query_len": 28,
    "cut": 0.4,
@@ -21,6 +31,261 @@
    "n_excluded": 0,
    "n_excluded_by_corpus": {},
    "excluded": []
+  },
+  "villin": {
+   "test": "smith-waterman",
+   "query_len": 35,
+   "cut": 0.4,
+   "median": 0.086,
+   "best_below_cut": 0.329,
+   "n_excluded": 402,
+   "n_excluded_by_corpus": {
+    "atlas": 2,
+    "megasim_mutants": 394,
+    "megasim_wt": 6
+   },
+   "excluded": [
+    {
+     "name": "mswt_3MYC__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "mswt_3MYC__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "mswt_2RJV__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 64,
+     "score": 0.871
+    },
+    {
+     "name": "mswt_2RJV__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 64,
+     "score": 0.871
+    },
+    {
+     "name": "mswt_1YU5__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 65,
+     "score": 0.871
+    },
+    {
+     "name": "mswt_1YU5__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 65,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__V9H",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__V9C",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__V7L",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__T2C",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__T11H",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__R24W",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__R24F",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__R24A",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__R18W",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__P22D",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__P22A",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__P17K",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__N55C",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__N27Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__N27P",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__N27M",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__N27G",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__N10H",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__N10E",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__L8I",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__K57C",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__K57A",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__K25M",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__G19I",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__F3A",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__F28V",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__E1S",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__D21L",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__D21C",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__D15Q",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__A13V",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__A13I",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "3MYC__A12H",
+     "corpus": "megasim_mutants",
+     "n_residues": 63,
+     "score": 0.871
+    },
+    {
+     "name": "2rjw_A",
+     "corpus": "atlas",
+     "n_residues": 67,
+     "score": 0.871
+    }
+   ]
   },
   "nug2": {
    "test": "smith-waterman",
@@ -274,6 +539,829 @@
      "corpus": "megasim_mutants",
      "n_residues": 56,
      "score": 0.688
+    }
+   ]
+  },
+  "alpha3d": {
+   "test": "smith-waterman",
+   "query_len": 73,
+   "cut": 0.4,
+   "median": 0.041,
+   "best_below_cut": 0.11,
+   "n_excluded": 0,
+   "n_excluded_by_corpus": {},
+   "excluded": []
+  },
+  "lambda_repressor": {
+   "test": "smith-waterman",
+   "query_len": 80,
+   "cut": 0.4,
+   "median": 0.037,
+   "best_below_cut": 0.1,
+   "n_excluded": 1,
+   "n_excluded_by_corpus": {
+    "mdcath": 1
+   },
+   "excluded": [
+    {
+     "name": "3kz3A00",
+     "corpus": "mdcath",
+     "n_residues": 80,
+     "score": 0.956
+    }
+   ]
+  },
+  "ww_domain_pin1": {
+   "test": "smith-waterman",
+   "query_len": 40,
+   "cut": 0.4,
+   "median": 0.062,
+   "best_below_cut": 0.225,
+   "n_excluded": 242,
+   "n_excluded_by_corpus": {
+    "megasim_mutants": 232,
+    "megasim_wt": 10
+   },
+   "excluded": [
+    {
+     "name": "mswt_1I6C__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 39,
+     "score": 0.85
+    },
+    {
+     "name": "mswt_1I6C__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 39,
+     "score": 0.85
+    },
+    {
+     "name": "1I6C__S14L",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.85
+    },
+    {
+     "name": "1I6C__S14H",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.85
+    },
+    {
+     "name": "1I6C__S14E",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.85
+    },
+    {
+     "name": "1I6C__S13Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.85
+    },
+    {
+     "name": "1I6C__S13I",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.85
+    },
+    {
+     "name": "1I6C__G39S",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.825
+    },
+    {
+     "name": "1I6C__G39L",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.825
+    },
+    {
+     "name": "1I6C__Y19L",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__Y18M",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__Y18D",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__W6S",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__W6H",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__V17H",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__S37V",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__S36P",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__R9P_F20F",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__R9M",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__R31Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__R31Q",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__R16D",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__Q28A",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__P4Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__P3V",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__P3G",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__N35W",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__N35E",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__N25S",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__N25A",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__M10E",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__L2N",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__K8V",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__K8E",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__I23L",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__I23G",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__F20N",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__E7K",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__E30S",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.812
+    },
+    {
+     "name": "1I6C__R9Y_F20M",
+     "corpus": "megasim_mutants",
+     "n_residues": 39,
+     "score": 0.775
+    }
+   ]
+  },
+  "ntl9": {
+   "test": "smith-waterman",
+   "query_len": 39,
+   "cut": 0.4,
+   "median": 0.077,
+   "best_below_cut": 0.167,
+   "n_excluded": 250,
+   "n_excluded_by_corpus": {
+    "atlas": 1,
+    "mdcath": 1,
+    "megasim_mutants": 238,
+    "megasim_wt": 10
+   },
+   "excluded": [
+    {
+     "name": "2hba_A",
+     "corpus": "atlas",
+     "n_residues": 52,
+     "score": 1.0
+    },
+    {
+     "name": "2hbaA00",
+     "corpus": "mdcath",
+     "n_residues": 52,
+     "score": 1.0
+    },
+    {
+     "name": "mswt_2HBB__ff14sbF",
+     "corpus": "megasim_wt",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "mswt_2HBB__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__T40V",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__T40P",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__T40N",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__T40G",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__P41Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__L47T",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__L47D",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__L44H",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__K12I",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__K12F",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__K12E",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__E48I",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__E48G",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__A46C",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__A42P",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.962
+    },
+    {
+     "name": "2HBB__M1V",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.936
+    },
+    {
+     "name": "2HBB__A39S",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.936
+    },
+    {
+     "name": "2HBB__A39P",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.936
+    },
+    {
+     "name": "mswt_2HBB_pross6__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "mswt_2HBB_pross6__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "mswt_2HBB_pross4__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "mswt_2HBB_pross4__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__T40G",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__T40D",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__R27W",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__R27E",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__P41G",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__N43S",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__N43A",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__L44P",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__K45Q",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__K45H",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__K12S",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__E48K",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__E46S",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    },
+    {
+     "name": "2HBB_pross6__E46F",
+     "corpus": "megasim_mutants",
+     "n_residues": 48,
+     "score": 0.923
+    }
+   ]
+  },
+  "bbl": {
+   "test": "smith-waterman",
+   "query_len": 47,
+   "cut": 0.4,
+   "median": 0.064,
+   "best_below_cut": 0.17,
+   "n_excluded": 54,
+   "n_excluded_by_corpus": {
+    "mdcath": 1,
+    "megasim_mutants": 51,
+    "megasim_wt": 2
+   },
+   "excluded": [
+    {
+     "name": "mswt_2WXC__ff14sbF",
+     "corpus": "megasim_wt",
+     "n_residues": 44,
+     "score": 0.936
+    },
+    {
+     "name": "mswt_2WXC__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 44,
+     "score": 0.936
+    },
+    {
+     "name": "1balA00",
+     "corpus": "mdcath",
+     "n_residues": 51,
+     "score": 0.926
+    },
+    {
+     "name": "2WXC__N1V",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.915
+    },
+    {
+     "name": "2WXC__V37F",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__V28E",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__T33N",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__T26T_D36C",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__S6K",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__S21K",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__R31Q",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__R31D",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__R11Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__R11E",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__R10V",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__R10M",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__P7V",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__N2T",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__N17S",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__N17D",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__N17A",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__L5Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__L41M",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__L32Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__L32N",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__L32G",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__L18W",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__L18V",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__L12Q",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__K43N",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__K39M",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__K39E",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__I23S",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__I23N",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__G29K",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__G29E",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__G29A",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__E38L",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__E35H",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    },
+    {
+     "name": "2WXC__D3S",
+     "corpus": "megasim_mutants",
+     "n_residues": 44,
+     "score": 0.904
+    }
+   ]
+  },
+  "protein_b": {
+   "test": "smith-waterman",
+   "query_len": 53,
+   "cut": 0.4,
+   "median": 0.057,
+   "best_below_cut": 0.321,
+   "n_excluded": 0,
+   "n_excluded_by_corpus": {},
+   "excluded": []
+  },
+  "homeodomain": {
+   "test": "smith-waterman",
+   "query_len": 52,
+   "cut": 0.4,
+   "median": 0.058,
+   "best_below_cut": 0.135,
+   "n_excluded": 1,
+   "n_excluded_by_corpus": {
+    "mdcath": 1
+   },
+   "excluded": [
+    {
+     "name": "1y66A00",
+     "corpus": "mdcath",
+     "n_residues": 50,
+     "score": 0.644
     }
    ]
   },
@@ -536,11 +1624,14 @@
  "corpora": {
   "mdcath": {
    "n_in_manifest": 5398,
-   "n_train": 4835,
+   "n_train": 4832,
    "n_val": 496,
-   "n_dropped_from_train": 7,
+   "n_dropped_from_train": 10,
    "dropped_reasons": {
+    "homolog of bbl (93%)": 1,
     "homolog of gb1_wildtype (85%)": 1,
+    "homolog of lambda_repressor (96%)": 1,
+    "homolog of ntl9 (100%)": 1,
     "msr_cath2 val": 6
    },
    "n_split_names_not_in_manifest": 0
@@ -565,26 +1656,51 @@
   },
   "atlas": {
    "n_in_manifest": 1305,
-   "n_train": 934,
+   "n_train": 931,
    "n_val": 40,
-   "n_dropped_from_train": 0,
-   "dropped_reasons": {},
+   "n_dropped_from_train": 3,
+   "dropped_reasons": {
+    "homolog of ntl9 (100%)": 1,
+    "homolog of villin (87%)": 2
+   },
    "n_split_names_not_in_manifest": 0
   },
   "megasim_wt": {
    "n_in_manifest": 549,
-   "n_train": 289,
+   "n_train": 277,
    "n_val": 40,
-   "n_dropped_from_train": 0,
-   "dropped_reasons": {},
+   "n_dropped_from_train": 12,
+   "dropped_reasons": {
+    "homolog of bbl (94%)": 2,
+    "homolog of ntl9 (77%)": 2,
+    "homolog of ntl9 (85%)": 2,
+    "homolog of ntl9 (92%)": 4,
+    "homolog of ntl9 (96%)": 2
+   },
    "n_split_names_not_in_manifest": 166
   },
   "megasim_mutants": {
    "n_in_manifest": 21458,
-   "n_train": 12681,
+   "n_train": 12392,
    "n_val": 50,
-   "n_dropped_from_train": 0,
-   "dropped_reasons": {},
+   "n_dropped_from_train": 289,
+   "dropped_reasons": {
+    "homolog of bbl (87%)": 5,
+    "homolog of bbl (90%)": 45,
+    "homolog of bbl (91%)": 1,
+    "homolog of ntl9 (73%)": 17,
+    "homolog of ntl9 (74%)": 2,
+    "homolog of ntl9 (77%)": 18,
+    "homolog of ntl9 (78%)": 1,
+    "homolog of ntl9 (81%)": 26,
+    "homolog of ntl9 (82%)": 2,
+    "homolog of ntl9 (85%)": 9,
+    "homolog of ntl9 (88%)": 95,
+    "homolog of ntl9 (90%)": 2,
+    "homolog of ntl9 (92%)": 48,
+    "homolog of ntl9 (94%)": 3,
+    "homolog of ntl9 (96%)": 15
+   },
    "n_split_names_not_in_manifest": 0
   }
  },

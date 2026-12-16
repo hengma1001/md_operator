@@ -29,13 +29,15 @@ never read here.
 Writes ``<out>/<corpus>_{train,val}.txt`` plus ``<out>/report.json`` recording
 every overlap found and every name dropped, with the reason.
 
-Name matching is not enough for the three zero-shot evaluation proteins. They
-live in a different directory and so can never collide by name, but the same
-protein can sit in a corpus under a CATH or PDB id of its own -- and NuG2 is an
-engineered variant of the protein G B1 domain, which is common in CATH. Every
-chain of every corpus is therefore aligned against them (``--no-homology`` to
-skip), and an outlier is dropped from training. This is what caught mdCATH's
-``1em7A00``, a GB1 domain 85% identical to the scaffold NuG2 was built on.
+Name matching is not enough for the zero-shot evaluation proteins. They live in
+a different directory and so can never collide by name, but the same protein
+can sit in a corpus under a CATH or PDB id of its own -- NuG2 is an engineered
+protein G B1 variant, NTL9 is the N-terminal domain of ribosomal protein L9,
+and both parents are everywhere. Every chain of every corpus is therefore
+aligned against **all twelve** fast folders of Lindorff-Larsen et al. 2011
+(``--no-homology`` to skip), and an outlier is dropped from training -- not
+only the three scored today, so that scoring the others later does not mean
+retraining.
 
 **One leakage axis is still not checked here:** whether an ATLAS chain is the
 same protein as a CATH domain under a different name. That is a different
@@ -55,15 +57,41 @@ import numpy as np
 
 SPLITS = Path("/homes/heng.ma/Research/pkgs/mol_ensemble_gen/splits")
 
-#: The zero-shot evaluation proteins, read from the topologies the rollouts use
-#: (``examples/eval_bba.py``, ``examples/eval_nug2.py``, ``long_rollout.py``).
-#: ``gb1_wildtype`` is not itself an evaluation system: it is the wild type NuG2
-#: was engineered from, included so that a GB1 relative which has drifted from
-#: NuG2's redesigned hairpin is still caught.
-EVAL_SEQUENCES = {
-    "chignolin_CLN025": "YYDPETGTWY",
-    "bba_1FME": "EQYTAKYKGRTFRNEKELRDFIEKFKGR",
-    "nug2": "DTYKLVIVLNGTTFTYTTEAVDAATAEKVFKQYANDAGVDGEWTYDAATKTFTVTE",
+#: All twelve fast-folding proteins of Lindorff-Larsen, Piana, Dror & Shaw,
+#: "How Fast-Folding Proteins Fold", Science 334, 517 (2011) -- the set this
+#: project evaluates against, zero-shot. Three of them (Chignolin, BBA, NuG2)
+#: are scored today; the rest are kept out so that scoring them later does not
+#: require retraining.
+#:
+#: Provenance per sequence, because it matters which construct this is:
+#:   * local DESRES topology under ``Research/FoldingTraj`` where we have one
+#:     -- that is the exact sequence simulated, so it is preferred;
+#:   * otherwise the RCSB entry the paper's Table 1 cites, fetched as FASTA.
+#:
+#: ``gb1_wildtype`` is not itself a fast folder: it is the wild type NuG2 was
+#: engineered from, included so a GB1 relative that has drifted from NuG2's
+#: redesigned hairpin is still caught. The other queries are already wild types
+#: or parent domains for the same reason.
+FAST_FOLDERS = {
+    # ---- from the local DESRES trajectories --------------------------------
+    "chignolin": "YYDPETGTWY",                                                  # CLN025
+    "trp_cage": "DAYAQWLADGGPSSGRPPPS",                                         # TC10b, 2JOF with K8A
+    "bba": "EQYTAKYKGRTFRNEKELRDFIEKFKGR",                                      # 1FME
+    "villin": "LSDEDFKAVFGMTRSAFANLPLWLQQHLLKEKGLF",                            # 2F4K (HP35 Nle/Nle)
+    "nug2": "DTYKLVIVLNGTTFTYTTEAVDAATAEKVFKQYANDAGVDGEWTYDAATKTFTVTE",         # 1MI0
+    "alpha3d": "MGSWAEFKQRLAAIKTRLQALGGSEAELAAFEKEIAAFESELQAYKGKGNPEVEALRKEAAAIRDELQAYRHN",
+    "lambda_repressor": "PLTQEQLEAARRLKAIWEKKKNELGLSYESVADKMGMGQSAVAALFNGINALNAYNAALLAKILKVSVEEFSPSIAREIY",
+    # ---- from RCSB; no local copy of these four ----------------------------
+    # 2F21 is *full-length* Pin1 (163 aa); the WW domain is its residues 6-45.
+    # Using the whole entry as the query would normalise a 35-residue domain
+    # hit down to ~21% and hide it -- the query has to be the domain.
+    "ww_domain_pin1": "KLPPGWEKRMSADGRVYYFNHITNASQWERPSGNSSSGGK",
+    # 2HBA is 50S ribosomal protein L9; NTL9 is its N-terminal 39 residues.
+    "ntl9": "MKVIFLKDVKGMGKKGEIKNVADGYANNFLFKQGLAIEA",
+    "bbl": "GSQNNDALSPAIRRLLAEWNLDASAIKGTGVGGRLTREDVEKHLAKA",                    # 2WXC
+    "protein_b": "TIDQWLLKNAKEDAIAELKKAGITSDFYFNAINKAKTVEEVNALKNEILKAHA",        # 1PRB
+    "homeodomain": "MKQWSENVEEKLKEFVKRHQRITQEELHQYAQRLGLNEEAIRQFFEEFEQRK",       # 2P6J
+    # ---- the scaffold a designed fast folder was built from ----------------
     "gb1_wildtype": "MTYKLILNGKTLKGETTTEAVDAATAEKVFKQYANDNGVDGEWTYDDATKTFTVTE",
 }
 
@@ -78,8 +106,10 @@ HOMOLOGY_FLOOR, HOMOLOGY_OVER_MEDIAN = 0.40, 3.0
 #: Below this length a local-alignment score says nothing: Chignolin is 10
 #: residues, and 299 of 30,000 unrelated proteins match 4 or more of them by
 #: chance. Short queries are tested for near-exact containment instead, which is
-#: the only claim worth making about a 10-mer.
-HOMOLOGY_MIN_QUERY_LEN, SHORT_QUERY_MAX_MISMATCH = 25, 1
+#: the only claim worth making about a 10-mer. Chignolin is the only query this
+#: catches -- Trp-cage at 20 separates cleanly by alignment (best unrelated
+#: chain 37.5%, under the 40% floor, and 11 of its 20 residues mismatched).
+HOMOLOGY_MIN_QUERY_LEN, SHORT_QUERY_MAX_MISMATCH = 20, 1
 
 _AA3 = {'ALA': 'A', 'ARG': 'R', 'ASN': 'N', 'ASP': 'D', 'CYS': 'C', 'GLN': 'Q', 'GLU': 'E', 'GLY': 'G',
         'HIS': 'H', 'ILE': 'I', 'LEU': 'L', 'LYS': 'K', 'MET': 'M', 'PHE': 'F', 'PRO': 'P', 'SER': 'S',
@@ -145,7 +175,7 @@ def _score_chain(job):
     name, corpus, path = job
     seq = sequence_of(path)
     scores = []
-    for q in EVAL_SEQUENCES.values():
+    for q in FAST_FOLDERS.values():
         if len(q) >= HOMOLOGY_MIN_QUERY_LEN:
             scores.append(local_align(q, seq))
         else:
@@ -166,13 +196,13 @@ def homologs_of_eval_systems(corpora: dict, workers: int) -> tuple[dict, dict]:
             continue
         m = json.loads((prepared / "manifest.json").read_text(encoding="utf-8"))
         jobs += [(c["name"], corpus, c["topology"]) for c in m["chains"]]
-    print(f"[homology] aligning {len(jobs)} chains against {len(EVAL_SEQUENCES)} evaluation proteins")
+    print(f"[homology] aligning {len(jobs)} chains against {len(FAST_FOLDERS)} evaluation proteins")
     with ProcessPoolExecutor(workers) as pool:
         rows = list(pool.map(_score_chain, jobs, chunksize=16))
 
     scores = np.array([r[3] for r in rows], dtype=np.float64)
     forbidden, detail = {}, {}
-    for j, (qname, query) in enumerate(EVAL_SEQUENCES.items()):
+    for j, (qname, query) in enumerate(FAST_FOLDERS.items()):
         col = scores[:, j]
         med = float(np.median(col))
         short = len(query) < HOMOLOGY_MIN_QUERY_LEN

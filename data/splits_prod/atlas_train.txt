@@ -210,7 +210,6 @@
 1yoc_B
 1yoz_B
 1yqe_A
-1yu5_X
 1z0b_A
 1z21_A
 1z2u_A
@@ -296,7 +295,6 @@
 2gs5_A
 2gwm_A
 2h1t_B
-2hba_A
 2hng_A
 2hnu_A
 2hq4_A
@@ -389,7 +387,6 @@
 2rci_A
 2rff_A
 2rji_A
-2rjw_A
 2rkq_A
 2rku_A
 2v0u_A

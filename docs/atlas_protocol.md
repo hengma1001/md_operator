@@ -631,13 +631,21 @@ What the traces show:
   and the MSR_cath2 model stay near 3 Å. These are the two behaviours behind
   the strict miss on prediction 4.
 
-## Note (2026-12-16): the training corpus holds no protein G relative
+## Note (2026-12-16): no protein G relative, but ATLAS does hold villin and L9
 
-As for MSR_cath2 — see the matching note in
-[`msr_cath2_protocol.md`](msr_cath2_protocol.md). Every one of ATLAS's 1,305
-chains was locally aligned against NuG2 and wild-type protein G B1 and **none
-scores above 40%**; the closest is `1huf_A` at 10.7%, below ATLAS's own
-median-to-noise band and far under mdCATH's 58% for the same query.
-Chignolin and BBA are likewise absent. The zero-shot results above stand as
-zero-shot. Method in [`prod_protocol.md`](prod_protocol.md), "Homologs of the
-evaluation systems".
+Every one of ATLAS's 1,305 chains was locally aligned against all twelve
+Lindorff-Larsen 2011 fast folders and against wild-type protein G B1.
+
+**For the three systems scored above, ATLAS is clean.** Nothing in it resembles
+Chignolin, BBA or NuG2 — the closest to NuG2 is `1huf_A` at 10.7%, inside the
+chance band — so the zero-shot results above stand as zero-shot.
+
+**Three other fast folders are a different matter.** ATLAS contains two villin
+headpieces at 87% and `2hba_A`, which is ribosomal protein L9 itself, at 100%
+against the NTL9 query. The ATLAS model was trained on all of them. So **villin
+and NTL9 would not be zero-shot for this model**, and any future evaluation of
+the ATLAS checkpoint on those two has to say so. The nine remaining fast
+folders are clean for it.
+
+All three chains are now excluded from the production training split. Method in
+[`prod_protocol.md`](prod_protocol.md), "Homologs of the evaluation systems".
