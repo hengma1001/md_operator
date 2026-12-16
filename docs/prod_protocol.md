@@ -29,13 +29,13 @@ itself, not the raw releases.
 
 | corpus | systems | runs | frames | simulated | step | lag band | T (K) | force field |
 |---|---|---|---|---|---|---|---|---|
-| mdCATH | 4,585 | 114,625 | 53.2 M | 53.2 ms | 1 ns | 1–100 ns | 320–450 | charmm22star |
+| mdCATH | 4,584 | 114,600 | 53.2 M | 53.2 ms | 1 ns | 1–100 ns | 320–450 | charmm22star |
 | MSR_cath2 | 989 | 38,926 | 3.93 M | 39.3 ms | 10 ns | 10–250 ns | 300 | amber ff99sb-ildn |
 | ATLAS | 934 | 2,802 | 1.40 M | 0.28 ms | 0.2 ns | 0.2–20 ns | 300 | CHARMM36m |
 | megasim WT | 289 | 2,004 | 0.20 M | 2.0 ms | 10 ns | 10–250 ns | 295 | amber ff99sb-disp / ff14sb |
 | megasim mutants | 12,681 | 12,681 | 1.14 M | 11.4 ms | 10 ns | 10–250 ns | 295 | amber ff99sb-disp |
 | ONE_cath1 | 38 | 948 | 0.39 M | 3.95 ms | 10 ns | 10–1000 ns | 300 | amber ff99sb-ildn |
-| **total** | **19,516** | **171,986** | **60.3 M** | **~110 ms** | | **0.2–1000 ns** | **295–450** | four |
+| **total** | **19,515** | **171,961** | **60.3 M** | **~110 ms** | | **0.2–1000 ns** | **295–450** | four |
 
 Against the two earlier runs this is about 17× the frames of ATLAS and
 MSR_cath2 combined, four force fields instead of one, and a temperature range
@@ -45,7 +45,10 @@ instead of a single value.
 `Research/FoldingTraj`) hold Chignolin, BBA and NuG2, which are the
 zero-shot evaluation systems; training on them would invalidate every
 comparison this project has made. The ATLAS 82-chain test split and mdCATH's
-sealed `test_60` are likewise untouched. The 1,100 BioEmu octapeptides are
+sealed `test_60` are likewise untouched.
+
+Excluding the *directory* is not the same as excluding the *protein*, and for
+NuG2 it was not enough — see "Homologs of the evaluation systems" below. The 1,100 BioEmu octapeptides are
 available and are **not** included: 8-residue peptides are far below the size
 range the evaluations use, and the Chignolin result suggests very small
 systems behave differently enough to deserve their own decision.
@@ -94,7 +97,7 @@ the training loop would unseal it.
 
 | corpus | train | val | dropped from train as leaking |
 |---|---|---|---|
-| mdCATH | 4,836 | 496 | 6 (in MSR_cath2's val) |
+| mdCATH | 4,835 | 496 | 7 (6 in MSR_cath2's val, 1 a GB1 domain) |
 | MSR_cath2 | 989 | 49 | 1 (in ONE_cath1's heldout) |
 | ATLAS | 934 | 40 | 0 |
 | megasim WT | 289 | 40 | 0 |
@@ -106,10 +109,75 @@ in any corpus's training list and any corpus's validation list, and 0 of the
 sealed 60 appear in either. (The table is before the 300-residue cap, which
 further removes 24 mdCATH validation domains at load; the model sees 472.)
 
-**One leakage axis is not checked.** Whether an ATLAS chain is the same protein
-as a CATH domain under a different name needs a sequence alignment across
-~8,000 systems and has not been run. It is recorded here as an open risk rather
-than assumed away.
+### Homologs of the evaluation systems
+
+Name matching cannot catch the case that matters most. The fast folders live in
+their own directory and can never collide by name, but **NuG2 is an engineered
+variant of the protein G B1 domain**, and GB1 is one of the best-studied
+domains in structural biology. So every chain of every corpus — 29,800 of them,
+not just the ones in the split — is locally aligned (Smith-Waterman, linear
+gap) against the three evaluation sequences plus wild-type GB1, which is
+included because a GB1 relative that has drifted from NuG2's redesigned first
+hairpin is still the same protein and the same dynamics.
+
+| query | len | test | cut | excluded | best left in training |
+|---|---|---|---|---|---|
+| Chignolin (CLN025) | 10 | containment, ≤1 mismatch | ≤1 mismatch | 0 | 4 mismatches (chance) |
+| BBA (1FME) | 28 | Smith-Waterman | 40% | 0 | 28.6% |
+| NuG2 | 56 | Smith-Waterman | 40% | 814 | **13.4%** |
+| GB1 wild type | 56 | Smith-Waterman | 40% | 814 | **11.6%** |
+
+Two things this found:
+
+* **mdCATH `1em7A00` was in the training set.** It is a protein G B1 domain —
+  **85% identical to wild-type GB1 and 58% to NuG2**, against a 5% median and
+  a next-best training system at 13.4%. It is the one system this check
+  actually removed, and until it was removed, the NuG2 zero-shot rollouts
+  would not have been zero-shot. mdCATH training drops 4,836 → 4,835.
+* **megasim holds 814 protein G variants** (`1PGA_*`, up to 97% to GB1 and 71%
+  to NuG2). None were in the training list — but by accident of how the frozen
+  megasim split fell, not by design. They are now in `never_train` explicitly,
+  so widening that split cannot pull them in.
+
+Where the relatives live, over all 29,800 chains:
+
+| corpus | relatives of NuG2 / GB1 above 40% |
+|---|---|
+| megasim mutants | 787 |
+| megasim WT | 26 |
+| mdCATH | 1 (`1em7A00`, removed) |
+| **ATLAS** | **0** |
+| **MSR_cath2** | **0** |
+| **ONE_cath1** | **0** |
+
+The last three matter beyond this run: the MSR_cath2 and ATLAS models were
+trained on exactly those corpora, so **their published zero-shot NuG2 results
+are not contaminated** — the closest thing either model saw is ATLAS `1huf_A`
+at 10.7% and MSR_cath2 `cath2_5i2lA00` at 14.3%, both inside the chance band.
+That was assumed before and is now checked.
+
+Chignolin and BBA are clean, and were never at risk: Chignolin is a designed
+10-mer and BBA a designed ββα miniprotein, neither with natural relatives in
+these corpora. A 10-residue query cannot be tested by alignment at all: on the
+local-alignment axis 299 of the 29,800 chains reach 40% of its self-score,
+which is four matched residues and pure chance. It is tested for near-exact
+containment instead, and the closest any corpus comes is four mismatches.
+
+The threshold is `max(40%, 3 × median)` and uses the **median**, not a high
+percentile: with 814 genuine homologs in the corpora a p99-based cut lands
+above 100% and excludes nothing. The margin is wide either way — the cut is
+40%, the excluded sit at 58–97%, and the best thing left below it is 18.8%.
+
+Verified independently of the script that built the lists: re-reading the
+written train lists and re-aligning all 19,766 systems from scratch gives
+**0 above threshold** for all four queries.
+
+**One leakage axis is still not checked.** Whether an ATLAS chain is the same
+protein as a CATH domain under a different name is a different question — it is
+all-against-all across ~8,000 systems rather than four queries against each —
+and has not been run. It is recorded here as an open risk rather than assumed
+away. It does not affect the zero-shot evaluations, which the check above
+covers; it affects whether the held-out validation sets are truly held out.
 
 ## Model and recipe
 
@@ -150,7 +218,7 @@ and one bug had to be fixed:
 * **Systems are built lazily and cached by path.** A `SystemConditioning` is
   ~4 MB and ~70 ms to build, and the mixture has ~19,500 distinct systems:
   eagerly that is ~49 GB and ~25 minutes per rank before the first step.
-  Measured after the change: **3.5 GB and 123 s** to build all 171,986 sources
+  Measured after the change: **3.5 GB and 123 s** to build all ~172,000 sources
   (38 s with the page cache warm).
 * **Batches are grouped onto a few systems** (`group_size: 8`), so 64 windows
   touch 8 systems rather than 64.

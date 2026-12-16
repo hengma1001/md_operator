@@ -324,3 +324,19 @@ The traces show the summary statistics directly:
   refold within about 100 ns and the zero-shot model stays at 2.5–4 Å. Starts
   5 and 7 show folded starts loosening to about 2–3 Å, a state MD visits only
   in passing.
+
+## Note (2026-12-16): the training corpus holds no protein G relative
+
+The zero-shot claim on NuG2 rests on MSR_cath2 containing nothing like it.
+That was assumed, not checked. It has now been checked: every one of
+MSR_cath2's 1,040 chains was locally aligned against NuG2 and against
+wild-type protein G B1, and **none scores above 40%** — the best is 14.3%
+(`cath2_5i2lA00`) against NuG2 and 11.6% against GB1, inside the chance band
+for a 56-residue query (median 5%). The same scan over
+every corpus on this machine found 814 protein G variants in megasim and one
+in mdCATH (`1em7A00`, 85% to wild-type GB1), but **zero in MSR_cath2**.
+
+The zero-shot NuG2 results above therefore stand as zero-shot. Method and the
+full breakdown are in [`prod_protocol.md`](prod_protocol.md), under "Homologs
+of the evaluation systems"; the check runs as part of
+`examples/build_prod_split.py`.

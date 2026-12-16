@@ -630,3 +630,14 @@ What the traces show:
   start: the ATLAS model drops below 2.5 Å within 200 ns and stays, while MD
   and the MSR_cath2 model stay near 3 Å. These are the two behaviours behind
   the strict miss on prediction 4.
+
+## Note (2026-12-16): the training corpus holds no protein G relative
+
+As for MSR_cath2 — see the matching note in
+[`msr_cath2_protocol.md`](msr_cath2_protocol.md). Every one of ATLAS's 1,305
+chains was locally aligned against NuG2 and wild-type protein G B1 and **none
+scores above 40%**; the closest is `1huf_A` at 10.7%, below ATLAS's own
+median-to-noise band and far under mdCATH's 58% for the same query.
+Chignolin and BBA are likewise absent. The zero-shot results above stand as
+zero-shot. Method in [`prod_protocol.md`](prod_protocol.md), "Homologs of the
+evaluation systems".

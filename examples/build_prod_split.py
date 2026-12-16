@@ -29,20 +29,178 @@ never read here.
 Writes ``<out>/<corpus>_{train,val}.txt`` plus ``<out>/report.json`` recording
 every overlap found and every name dropped, with the reason.
 
-**One leakage axis is not checked here:** whether an ATLAS chain is the same
-protein as a CATH domain under a different name. ATLAS is keyed by PDB chain and
-the CATH corpora by domain, and deciding that needs a sequence alignment across
-~8,000 systems. It is recorded as an open risk in the protocol rather than
-silently assumed away.
+Name matching is not enough for the three zero-shot evaluation proteins. They
+live in a different directory and so can never collide by name, but the same
+protein can sit in a corpus under a CATH or PDB id of its own -- and NuG2 is an
+engineered variant of the protein G B1 domain, which is common in CATH. Every
+chain of every corpus is therefore aligned against them (``--no-homology`` to
+skip), and an outlier is dropped from training. This is what caught mdCATH's
+``1em7A00``, a GB1 domain 85% identical to the scaffold NuG2 was built on.
+
+**One leakage axis is still not checked here:** whether an ATLAS chain is the
+same protein as a CATH domain under a different name. That is a different
+question from the one above -- it is all-against-all across ~8,000 systems
+rather than four queries against each -- and it is recorded as an open risk in
+the protocol rather than silently assumed away.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+import numpy as np
+
 SPLITS = Path("/homes/heng.ma/Research/pkgs/mol_ensemble_gen/splits")
+
+#: The zero-shot evaluation proteins, read from the topologies the rollouts use
+#: (``examples/eval_bba.py``, ``examples/eval_nug2.py``, ``long_rollout.py``).
+#: ``gb1_wildtype`` is not itself an evaluation system: it is the wild type NuG2
+#: was engineered from, included so that a GB1 relative which has drifted from
+#: NuG2's redesigned hairpin is still caught.
+EVAL_SEQUENCES = {
+    "chignolin_CLN025": "YYDPETGTWY",
+    "bba_1FME": "EQYTAKYKGRTFRNEKELRDFIEKFKGR",
+    "nug2": "DTYKLVIVLNGTTFTYTTEAVDAATAEKVFKQYANDAGVDGEWTYDAATKTFTVTE",
+    "gb1_wildtype": "MTYKLILNGKTLKGETTTEAVDAATAEKVFKQYANDNGVDGEWTYDDATKTFTVTE",
+}
+
+#: A hit must clear an absolute floor and a multiple of the query's own *median*
+#: score over the corpora. The median and not a high percentile, because the
+#: corpora really do contain homologs -- megasim alone holds 814 protein G B1
+#: (1PGA) variants -- and a p99 computed over those puts the cut above 100%,
+#: which excludes nothing. The median is unmoved by a few hundred relatives
+#: among 30,000 chains.
+HOMOLOGY_FLOOR, HOMOLOGY_OVER_MEDIAN = 0.40, 3.0
+
+#: Below this length a local-alignment score says nothing: Chignolin is 10
+#: residues, and 299 of 30,000 unrelated proteins match 4 or more of them by
+#: chance. Short queries are tested for near-exact containment instead, which is
+#: the only claim worth making about a 10-mer.
+HOMOLOGY_MIN_QUERY_LEN, SHORT_QUERY_MAX_MISMATCH = 25, 1
+
+_AA3 = {'ALA': 'A', 'ARG': 'R', 'ASN': 'N', 'ASP': 'D', 'CYS': 'C', 'GLN': 'Q', 'GLU': 'E', 'GLY': 'G',
+        'HIS': 'H', 'ILE': 'I', 'LEU': 'L', 'LYS': 'K', 'MET': 'M', 'PHE': 'F', 'PRO': 'P', 'SER': 'S',
+        'THR': 'T', 'TRP': 'W', 'TYR': 'Y', 'VAL': 'V', 'HID': 'H', 'HIE': 'H', 'HIP': 'H', 'ASH': 'D',
+        'GLH': 'E', 'LYN': 'K', 'CYX': 'C', 'NLE': 'L', 'MSE': 'M'}
+
+
+def sequence_of(path: str) -> str:
+    """One-letter sequence from a PDB's CA records, first model only."""
+    out, seen = [], set()
+    try:
+        with open(path, "r", errors="replace") as fh:
+            for ln in fh:
+                if ln.startswith(("ATOM", "HETATM")) and ln[12:16].strip() == "CA":
+                    key = (ln[21], ln[22:27])
+                    if key not in seen:
+                        seen.add(key)
+                        out.append(_AA3.get(ln[17:20].strip().upper(), "X"))
+                elif ln.startswith("ENDMDL"):
+                    break
+    except OSError:
+        return ""
+    return "".join(out)
+
+
+def local_align(query: str, subject: str, match: int = 2, mismatch: int = -1, gap: int = -2) -> float:
+    """Smith-Waterman score as a fraction of the query's self-score.
+
+    Gapped rather than a sliding window because NuG1 and NuG2 differ from the
+    wild type by a *lengthened* first hairpin; an ungapped comparison scores a
+    relative with an indel far below what it is.
+    """
+    if not subject or not query:
+        return 0.0
+    q = np.frombuffer(query.encode(), dtype=np.uint8)
+    s = np.frombuffer(subject.encode(), dtype=np.uint8)
+    prev, best, ramp = np.zeros(len(q) + 1, dtype=np.int32), 0, np.arange(len(q)) * (-gap)
+    for c in s:
+        cur = np.zeros_like(prev)
+        cur[1:] = np.maximum(prev[:-1] + np.where(q == c, match, mismatch), prev[1:] + gap)
+        # the left term under a linear gap penalty is a running maximum
+        run = np.maximum.accumulate(cur[1:] + ramp) - ramp
+        np.maximum(cur[1:], np.roll(run, 1) + gap, out=cur[1:])
+        np.maximum(cur, 0, out=cur)
+        best = max(best, int(cur.max()))
+        prev = cur
+    return best / (match * len(query))
+
+
+def best_containment(query: str, subject: str) -> int:
+    """Fewest mismatches over all ungapped placements of ``query`` in ``subject``.
+
+    The test for a query too short to align meaningfully.
+    """
+    if len(subject) < len(query):
+        return len(query)
+    q = np.frombuffer(query.encode(), dtype=np.uint8)
+    s = np.frombuffer(subject.encode(), dtype=np.uint8)
+    return min(int((s[i:i + len(q)] != q).sum()) for i in range(len(s) - len(q) + 1))
+
+
+def _score_chain(job):
+    name, corpus, path = job
+    seq = sequence_of(path)
+    scores = []
+    for q in EVAL_SEQUENCES.values():
+        if len(q) >= HOMOLOGY_MIN_QUERY_LEN:
+            scores.append(local_align(q, seq))
+        else:
+            miss = best_containment(q, seq)
+            # map "mismatches" onto the same 0-1 axis so one column type is used
+            scores.append(1.0 - miss / len(q))
+    return name, corpus, len(seq), scores
+
+
+def homologs_of_eval_systems(corpora: dict, workers: int) -> tuple[dict, dict]:
+    """Chains too close to a zero-shot evaluation protein to train on.
+
+    Returns ``({canonical_name: reason}, report)``.
+    """
+    jobs = []
+    for corpus, (prepared, _, _) in corpora.items():
+        if not (prepared / "manifest.json").exists():
+            continue
+        m = json.loads((prepared / "manifest.json").read_text(encoding="utf-8"))
+        jobs += [(c["name"], corpus, c["topology"]) for c in m["chains"]]
+    print(f"[homology] aligning {len(jobs)} chains against {len(EVAL_SEQUENCES)} evaluation proteins")
+    with ProcessPoolExecutor(workers) as pool:
+        rows = list(pool.map(_score_chain, jobs, chunksize=16))
+
+    scores = np.array([r[3] for r in rows], dtype=np.float64)
+    forbidden, detail = {}, {}
+    for j, (qname, query) in enumerate(EVAL_SEQUENCES.items()):
+        col = scores[:, j]
+        med = float(np.median(col))
+        short = len(query) < HOMOLOGY_MIN_QUERY_LEN
+        cut = (1.0 - SHORT_QUERY_MAX_MISMATCH / len(query)) if short \
+            else max(HOMOLOGY_FLOOR, HOMOLOGY_OVER_MEDIAN * med)
+        idx = np.where(col >= cut)[0]
+        hit = sorted(((float(col[i]), rows[i][0], rows[i][1], rows[i][2]) for i in idx), reverse=True)
+        runner_up = float(np.sort(col)[-(len(hit) + 1)]) if len(col) > len(hit) else 0.0
+        by_corpus: dict[str, int] = {}
+        for _sc, _n, c, _ln in hit:
+            by_corpus[c] = by_corpus.get(c, 0) + 1
+        detail[qname] = {
+            "test": "containment" if short else "smith-waterman",
+            "query_len": len(query), "cut": round(cut, 3), "median": round(med, 3),
+            "best_below_cut": round(runner_up, 3), "n_excluded": len(hit),
+            # which corpora hold relatives at all -- a corpus absent here was
+            # safe to train a model on and score this protein zero-shot
+            "n_excluded_by_corpus": dict(sorted(by_corpus.items())),
+            "excluded": [{"name": n, "corpus": c, "n_residues": ln, "score": round(sc, 3)}
+                         for sc, n, c, ln in hit[:40]],
+        }
+        for sc, n, c, ln in hit:
+            forbidden[canon(n)] = f"homolog of {qname} ({sc * 100:.0f}%)"
+        top = ", ".join(f"{n} {sc * 100:.0f}%" for sc, n, _, _ in hit[:3]) or "none"
+        more = f" (+{len(hit) - 3} more)" if len(hit) > 3 else ""
+        print(f"[homology] {qname:18s} {detail[qname]['test']:14s} cut {cut * 100:3.0f}%  median {med * 100:3.0f}%"
+              f"  next below {runner_up * 100:4.1f}%  ->  {len(hit):4d}: {top}{more}")
+    return forbidden, detail
 
 
 def read(path: Path) -> list[str]:
@@ -71,6 +229,9 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", default="data/splits_prod")
     p.add_argument("--data", default="data", help="root holding the prepared corpora")
+    p.add_argument("--no-homology", action="store_true",
+                   help="skip the sequence check against the zero-shot evaluation proteins")
+    p.add_argument("--homology-workers", type=int, default=32)
     args = p.parse_args()
     out, root = Path(args.out), Path(args.data)
     out.mkdir(parents=True, exist_ok=True)
@@ -122,8 +283,18 @@ def main() -> None:
         "megasim_mutants": (root / "megasim_mutants", mut_train, mut_val),
     }
 
+    # Name matching cannot see a protein that a corpus spells with its own PDB
+    # or CATH id, which is how a GB1 domain ended up in the training set while
+    # NuG2 was being scored zero-shot.
+    homology: dict = {"skipped": True}
+    if not args.no_homology:
+        forbidden, homology = homologs_of_eval_systems(corpora, args.homology_workers)
+        for cid, reason in forbidden.items():
+            never_train.setdefault(cid, reason)
+
     report: dict = {"rule": "held out, benchmarked or sealed anywhere -> never trained anywhere",
-                    "never_train_canonical": len(never_train), "corpora": {}}
+                    "never_train_canonical": len(never_train),
+                    "eval_homology": homology, "corpora": {}}
     for name, (prepared, train_names, val_names) in corpora.items():
         if not (prepared / "manifest.json").exists():
             report["corpora"][name] = {"error": f"no manifest at {prepared}"}

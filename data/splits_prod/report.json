@@ -1,13 +1,546 @@
 {
  "rule": "held out, benchmarked or sealed anywhere -> never trained anywhere",
- "never_train_canonical": 7694,
+ "never_train_canonical": 7695,
+ "eval_homology": {
+  "chignolin_CLN025": {
+   "test": "containment",
+   "query_len": 10,
+   "cut": 0.9,
+   "median": 0.2,
+   "best_below_cut": 0.7,
+   "n_excluded": 0,
+   "n_excluded_by_corpus": {},
+   "excluded": []
+  },
+  "bba_1FME": {
+   "test": "smith-waterman",
+   "query_len": 28,
+   "cut": 0.4,
+   "median": 0.107,
+   "best_below_cut": 0.286,
+   "n_excluded": 0,
+   "n_excluded_by_corpus": {},
+   "excluded": []
+  },
+  "nug2": {
+   "test": "smith-waterman",
+   "query_len": 56,
+   "cut": 0.4,
+   "median": 0.054,
+   "best_below_cut": 0.188,
+   "n_excluded": 814,
+   "n_excluded_by_corpus": {
+    "mdcath": 1,
+    "megasim_mutants": 787,
+    "megasim_wt": 26
+   },
+   "excluded": [
+    {
+     "name": "1PGA_T51A__E15F",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.714
+    },
+    {
+     "name": "1PGA_L7S__L12T",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.714
+    },
+    {
+     "name": "1PGA_L7S__K13F",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.714
+    },
+    {
+     "name": "1PGA_L5A__N37A",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.714
+    },
+    {
+     "name": "mswt_1PGA_V39S__ff14sbF",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "mswt_1PGA_V39S__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "mswt_1PGA_T51A__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "mswt_1PGA_T51A__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "mswt_1PGA_L7S__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "mswt_1PGA_L7S__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "mswt_1PGA_L5A__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "mswt_1PGA_L5A__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__T17Q",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__T17M",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__T17D",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__T16S",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__N37Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__N37K",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__M1K",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__K13G",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__K13E",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__K10W",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__I6V",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__G14V",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_V39S__E15D",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__T18Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__T18R",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__T18P",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__M1Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__L12H",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__K13Q",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__K10A",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__G14K",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__G14E",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__E15P",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_T51A__D47M",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_L7S__T18A",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_L7S__S7C",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_L7S__N8L",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    },
+    {
+     "name": "1PGA_L7S__N37T",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.688
+    }
+   ]
+  },
+  "gb1_wildtype": {
+   "test": "smith-waterman",
+   "query_len": 56,
+   "cut": 0.4,
+   "median": 0.054,
+   "best_below_cut": 0.241,
+   "n_excluded": 814,
+   "n_excluded_by_corpus": {
+    "mdcath": 1,
+    "megasim_mutants": 787,
+    "megasim_wt": 26
+   },
+   "excluded": [
+    {
+     "name": "mswt_1PGA_V39S__ff14sbF",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.973
+    },
+    {
+     "name": "mswt_1PGA_V39S__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.973
+    },
+    {
+     "name": "mswt_1PGA_T51A__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.973
+    },
+    {
+     "name": "mswt_1PGA_T51A__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.973
+    },
+    {
+     "name": "mswt_1PGA_L7S__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.973
+    },
+    {
+     "name": "mswt_1PGA_L7S__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.973
+    },
+    {
+     "name": "mswt_1PGA_L5A__dispU",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.973
+    },
+    {
+     "name": "mswt_1PGA_L5A__dispF",
+     "corpus": "megasim_wt",
+     "n_residues": 56,
+     "score": 0.973
+    },
+    {
+     "name": "1PGA_L7S__S7C",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.973
+    },
+    {
+     "name": "1PGA_V39S__M1K",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.955
+    },
+    {
+     "name": "1PGA_T51A__M1Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.955
+    },
+    {
+     "name": "1PGA_L7S__M1L",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.955
+    },
+    {
+     "name": "1PGA_L7S__E56D",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.955
+    },
+    {
+     "name": "1PGA_L5A__M1L",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.955
+    },
+    {
+     "name": "1PGA_L5A__E56R",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.955
+    },
+    {
+     "name": "1PGA_V39S__Y3S",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__Y3K",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__Y3A",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__Y33S",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__Y33N",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__Y33M",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__W43L",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__V54A",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__V29W",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T55A",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T51N",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T51M",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T49R",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T44S",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T2K",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T25Q",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T17Q",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T17M",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T17D",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__T16S",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__Q32S",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__Q32P",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__Q32I",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__N8A",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    },
+    {
+     "name": "1PGA_V39S__N37Y",
+     "corpus": "megasim_mutants",
+     "n_residues": 56,
+     "score": 0.946
+    }
+   ]
+  }
+ },
  "corpora": {
   "mdcath": {
    "n_in_manifest": 5398,
-   "n_train": 4836,
+   "n_train": 4835,
    "n_val": 496,
-   "n_dropped_from_train": 6,
+   "n_dropped_from_train": 7,
    "dropped_reasons": {
+    "homolog of gb1_wildtype (85%)": 1,
     "msr_cath2 val": 6
    },
    "n_split_names_not_in_manifest": 0
