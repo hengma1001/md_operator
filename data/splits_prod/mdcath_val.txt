@@ -1,4 +1,5 @@
 # mdcath production validation systems. Built by examples/build_prod_split.py.
+# 496 from this corpus's own held-out split.
 153lA00
 16pkA02
 1a0aA00
@@ -495,3 +496,19 @@
 5kohB04
 5lzpN00
 5tkyA03
+#
+# 10 more below, moved here out of the TRAINING list. Each overlaps a protein
+# held out elsewhere -- a homolog of a Lindorff-Larsen fast folder, or a system in another
+# corpus's validation set. report.json -> corpora.mdcath.moved_to_val gives the reason
+# per name. They are NOT a random sample of this corpus and in megasim they dominate it,
+# so a val loss over this file is not a corpus-wide number: docs/prod_protocol.md.
+1balA00
+1em7A00
+1o75A02
+1z6nA00
+2f5tX01
+2hbaA00
+2yxlA01
+2zqeA00
+3kz3A00
+4ipaA02

@@ -21,10 +21,19 @@ Names are reconciled through a canonical id per protein -- ``cath2_1a6sA00``,
 ``X`` are one mutant -- so the rule can be applied across corpora that each
 spell the same protein differently.
 
-mdCATH's sealed ``test_60`` is dropped from training *and* from validation: a
-sealed set is for final reporting, and scoring it in the training loop would
-unseal it. ATLAS's 82-chain test split lives in a different directory and is
-never read here.
+A system that this rule pulls out of a training list is **moved into that
+corpus's validation list**, not thrown away: it is good MD data that the model
+is now guaranteed never to have seen, which is exactly what validation wants.
+mdCATH's sealed ``test_60`` is the one exception -- it is dropped from training
+*and* from validation, because a sealed set is for final reporting and scoring
+it in the training loop would unseal it. ATLAS's 82-chain test split lives in a
+different directory and is never read here.
+
+The moved systems are not a random sample of their corpus -- 289 of the 307 are
+megasim point mutants of two proteins -- so each ``*_val.txt`` keeps them in a
+separate labelled block and ``report.json`` lists them by name with the reason.
+See ``docs/prod_protocol.md`` before reading a validation loss as a corpus-wide
+number.
 
 Writes ``<out>/<corpus>_{train,val}.txt`` plus ``<out>/report.json`` recording
 every overlap found and every name dropped, with the reason.
@@ -35,9 +44,9 @@ can sit in a corpus under a CATH or PDB id of its own -- NuG2 is an engineered
 protein G B1 variant, NTL9 is the N-terminal domain of ribosomal protein L9,
 and both parents are everywhere. Every chain of every corpus is therefore
 aligned against **all twelve** fast folders of Lindorff-Larsen et al. 2011
-(``--no-homology`` to skip), and an outlier is dropped from training -- not
-only the three scored today, so that scoring the others later does not mean
-retraining.
+(``--no-homology`` to skip), and an outlier is moved from training to
+validation -- for all twelve, not only the three scored today, so that scoring
+the others later does not mean retraining.
 
 **One leakage axis is still not checked here:** whether an ATLAS chain is the
 same protein as a CATH domain under a different name. That is a different
@@ -343,27 +352,55 @@ def main() -> None:
                 got += by_canon.get(canon(n), [])
             return sorted(set(got))
 
-        val = resolve(val_names)
+        val_held = [n for n in resolve(val_names) if canon(n) not in sealed]
         train_all = resolve(train_names)
         dropped = {n: never_train[canon(n)] for n in train_all if canon(n) in never_train}
         train = [n for n in train_all if canon(n) not in never_train]
-        val = [n for n in val if canon(n) not in sealed]
+        # A system pulled out of training because it overlaps a protein held
+        # out somewhere is still good MD data, and it is already never-trained,
+        # so it is validated here rather than thrown away. mdCATH's sealed
+        # test_60 is the one exception: scoring it in the training loop would
+        # unseal it, which is the only thing sealing it was for.
+        held = set(val_held)
+        moved = sorted(n for n in dropped if canon(n) not in sealed and n not in held)
+        val = val_held + moved
         (out / f"{name}_train.txt").write_text(
             f"# {name} production training systems. Built by examples/build_prod_split.py.\n"
             f"# Rule: a protein held out, benchmarked or sealed in any corpus is never trained on here.\n"
             + "\n".join(train) + "\n", encoding="utf-8")
-        (out / f"{name}_val.txt").write_text(
-            f"# {name} production validation systems. Built by examples/build_prod_split.py.\n"
-            + "\n".join(val) + "\n", encoding="utf-8")
+        lines = [f"# {name} production validation systems. Built by examples/build_prod_split.py.",
+                 f"# {len(val_held)} from this corpus's own held-out split."] + val_held
+        if moved:
+            lines += [
+                "#",
+                f"# {len(moved)} more below, moved here out of the TRAINING list. Each overlaps a protein",
+                "# held out elsewhere -- a homolog of a Lindorff-Larsen fast folder, or a system in another",
+                f"# corpus's validation set. report.json -> corpora.{name}.moved_to_val gives the reason",
+                "# per name. They are NOT a random sample of this corpus and in megasim they dominate it,",
+                "# so a val loss over this file is not a corpus-wide number: docs/prod_protocol.md.",
+            ] + moved
+        (out / f"{name}_val.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # The fast-folder relatives again, alone, so the training loop can score
+        # them as their own line next to the pooled validation loss. They are
+        # ~10% of the pooled draws and are mutants of two proteins, so the
+        # pooled number on its own cannot be read -- see docs/prod_protocol.md.
+        relatives = [n for n in moved if dropped[n].startswith("homolog of")]
+        (out / f"{name}_val_relatives.txt").write_text(
+            f"# {name} validation systems that are relatives of a Lindorff-Larsen fast folder.\n"
+            f"# A SUBSET of {name}_val.txt, not a separate split: listed again here so the training\n"
+            "# loop can report their loss apart from the rest. Built by examples/build_prod_split.py.\n"
+            + ("\n".join(relatives) + "\n" if relatives else ""), encoding="utf-8")
         report["corpora"][name] = {
             "n_in_manifest": len(present), "n_train": len(train), "n_val": len(val),
+            "n_val_held_out": len(val_held), "n_val_moved_from_train": len(moved),
             "n_dropped_from_train": len(dropped),
             "dropped_reasons": {r: sum(1 for v in dropped.values() if v == r) for r in sorted(set(dropped.values()))},
+            "moved_to_val": {n: dropped[n] for n in moved},
             "n_split_names_not_in_manifest": len(set(train_names) | set(val_names))
                                              - len({canon(n) for n in train_all + val}),
         }
-        print(f"{name:16s} {len(train):6d} train / {len(val):4d} val   "
-              f"(dropped {len(dropped)} leaking: {report['corpora'][name]['dropped_reasons']})")
+        print(f"{name:16s} {len(train):6d} train / {len(val):4d} val ({len(val_held)} held out "
+              f"+ {len(moved)} moved out of train: {report['corpora'][name]['dropped_reasons']})")
 
     # overlaps between corpora, for the record
     canon_sets = {}

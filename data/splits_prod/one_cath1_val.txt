@@ -1,4 +1,5 @@
 # one_cath1 production validation systems. Built by examples/build_prod_split.py.
+# 11 from this corpus's own held-out split.
 cath1_1c75A00
 cath1_1iz6A02
 cath1_1ldjA06

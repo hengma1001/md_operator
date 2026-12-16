@@ -216,7 +216,7 @@ def _chain_sources(chain: dict, dataset: str, lag_min, lag_max, heavy: dict | No
 
 
 def _build_mixture_sources(spec: list[dict]):
-    """Turn a ``datasets:`` list into ``(train_sources, val_sources, split)``.
+    """Turn a ``datasets:`` list into ``(train, val, named_val, split)``.
 
     Each entry names a prepared directory (any ``manifest.json`` in the format
     the ``prepare_*`` scripts write) plus the lag band, in frames, that its
@@ -235,10 +235,18 @@ def _build_mixture_sources(spec: list[dict]):
     (173 CATH domains are in both mdCATH and MSR_cath2) and the split has to be
     resolved once, globally, and be auditable. ``examples/build_prod_split.py``
     writes them.
+
+    ``extra_val_lists`` on an entry maps a label to a file of names that are
+    **already in** ``val_list``; each label becomes a second validation set,
+    scored and logged on its own. The production mixture uses one, ``relatives``
+    -- the fast-folder homologs moved out of training, which are ~10% of the
+    pooled validation draws and are mutants of two proteins, so the pooled loss
+    cannot be read without knowing what they are doing to it.
     """
     import numpy as np
 
     train, val, split = [], [], {}
+    named_val: dict[str, list] = {}
     for entry in spec:
         name = entry["name"]
         prepared = Path(entry["prepared_dir"])
@@ -267,13 +275,26 @@ def _build_mixture_sources(spec: list[dict]):
             src.weight = w / max(len(v_src), 1)
         train += t_src
         val += v_src
+        extra = {}
+        for label, path in (entry.get("extra_val_lists") or {}).items():
+            want = _read_names(path) & set(val_names)
+            e_src = []
+            for n in sorted(want):
+                e_src += _chain_sources(by_name[n], name, lo, hi, heavy)
+            for src in e_src:
+                src.weight = w / max(len(e_src), 1)
+            if e_src:
+                named_val.setdefault(label, []).extend(e_src)
+            extra[label] = len(want)
         split[name] = {"train": train_names, "val": val_names,
                        "n_train_runs": len(t_src), "n_val_runs": len(v_src),
+                       "n_extra_val": extra,
                        "dropped_by_length": len(manifest["chains"]) - len(chains)}
         frames = sum(s.num_frames for s in t_src)
         print(f"[md-operator] {name}: {len(train_names)} train / {len(val_names)} val systems, "
-              f"{len(t_src)} train runs, {frames / 1e6:.1f}M frames, weight {w}, lag frames [{lo}, {hi}]")
-    return train, val, split
+              f"{len(t_src)} train runs, {frames / 1e6:.1f}M frames, weight {w}, lag frames [{lo}, {hi}]"
+              + (f", of val: {extra}" if extra else ""))
+    return train, val, named_val, split
 
 
 def _report_mixture_shares(spec: list[dict], dataset) -> None:
@@ -317,8 +338,9 @@ def cmd_train(args: argparse.Namespace) -> int:
     train_cfg.device = parallel.init(train_cfg.device)
 
     window = spec.get("window", {})
+    named_val_sources: dict[str, list] = {}
     if "datasets" in spec:
-        sources, val_sources, split = _build_mixture_sources(spec["datasets"])
+        sources, val_sources, named_val_sources, split = _build_mixture_sources(spec["datasets"])
         if parallel.is_main():
             Path(train_cfg.out_dir).mkdir(parents=True, exist_ok=True)
             (Path(train_cfg.out_dir) / "dataset_split.json").write_text(json.dumps(split, indent=1), encoding="utf-8")
@@ -336,6 +358,10 @@ def cmd_train(args: argparse.Namespace) -> int:
     val_dataset = (
         WindowDataset(val_sources, history_len=model_cfg.history_len, seed=1234, **window) if val_sources else None
     )
+    extra_val = {
+        label: WindowDataset(srcs, history_len=model_cfg.history_len, seed=1234, **window)
+        for label, srcs in named_val_sources.items() if srcs
+    }
     if "datasets" in spec and parallel.is_main():
         # Weights are assigned per corpus and then spread over its runs, but
         # WindowDataset drops runs too short for their lag band *after* that,
@@ -360,7 +386,7 @@ def cmd_train(args: argparse.Namespace) -> int:
     if parallel.world_size() > 1:
         print(f"[md-operator] data parallel over {parallel.world_size()} ranks, "
               f"{train_cfg.batch_size // parallel.world_size()} windows per rank per step")
-    summary = Trainer(model, dataset, train_cfg, val_dataset=val_dataset).train()
+    summary = Trainer(model, dataset, train_cfg, val_dataset=val_dataset, extra_val=extra_val).train()
     print(json.dumps(summary, indent=2))
     parallel.finish()
     return 0

@@ -128,6 +128,7 @@ class Trainer:
         train_dataset: WindowDataset,
         config: TrainConfig | None = None,
         val_dataset: WindowDataset | None = None,
+        extra_val: dict[str, WindowDataset] | None = None,
     ) -> None:
         self.cfg = config or TrainConfig()
         self.model = model.to(self.cfg.device)
@@ -146,6 +147,13 @@ class Trainer:
             self.net = DistributedDataParallel(self.model, device_ids=[dev.index] if dev.type == "cuda" else None)
         self.train_dataset = train_dataset
         self.val_dataset = val_dataset
+        # Named validation sets scored alongside the main one and logged under
+        # ``<label>/<metric>``. The production mixture uses one: the fast-folder
+        # relatives that were pulled out of training. They sit *inside* the main
+        # validation list too, where they are ~10% of the draws and are mutants
+        # of two proteins, so the pooled number alone cannot be read -- this is
+        # what says whether it is being dragged.
+        self.extra_val = dict(extra_val or {})
         self.loss_fn = OperatorFlowLoss(model.config, self.cfg.loss)
         self.out_dir = Path(self.cfg.out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -353,13 +361,9 @@ class Trainer:
             )
 
     @torch.no_grad()
-    def validate(self) -> dict:
-        """Seeded validation pass -- the seed is what makes runs comparable."""
-        if self.val_dataset is None:
-            return {}
-        self.model.eval()
+    def _val_pass(self, loader) -> dict:
+        """Mean metrics over ``val_batches`` batches, on the same seed every time."""
         gen = torch.Generator(device=self.cfg.device).manual_seed(self.cfg.seed + 1)
-        loader = self._loader(self.val_dataset, shuffle=False)
         totals: dict[str, float] = {}
         n = 0
         for i, batch in enumerate(loader):
@@ -371,7 +375,19 @@ class Trainer:
             for k, v in metrics.items():
                 totals[k] = totals.get(k, 0.0) + v
             n += 1
-        out = {k: round(v / max(n, 1), 5) for k, v in totals.items()}
+        return {k: round(v / max(n, 1), 5) for k, v in totals.items()}
+
+    @torch.no_grad()
+    def validate(self) -> dict:
+        """Seeded validation pass -- the seed is what makes runs comparable."""
+        if self.val_dataset is None:
+            return {}
+        self.model.eval()
+        loader = self._loader(self.val_dataset, shuffle=False)
+        out = self._val_pass(loader)
+        for label, ds in self.extra_val.items():
+            for k, v in self._val_pass(self._loader(ds, shuffle=False)).items():
+                out[f"{label}/{k}"] = v
 
         sd = self.model.config.sigma_data
         for ratio in self.cfg.val_sigma_grid:

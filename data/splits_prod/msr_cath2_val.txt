@@ -1,4 +1,5 @@
 # msr_cath2 production validation systems. Built by examples/build_prod_split.py.
+# 49 from this corpus's own held-out split.
 cath2_1d2nA02
 cath2_1dpuA00
 cath2_1gmuA01
@@ -48,3 +49,10 @@ cath2_5d1oA01
 cath2_5i2lA00
 cath2_5kztB02
 cath2_5xncA01
+#
+# 1 more below, moved here out of the TRAINING list. Each overlaps a protein
+# held out elsewhere -- a homolog of a Lindorff-Larsen fast folder, or a system in another
+# corpus's validation set. report.json -> corpora.msr_cath2.moved_to_val gives the reason
+# per name. They are NOT a random sample of this corpus and in megasim they dominate it,
+# so a val loss over this file is not a corpus-wide number: docs/prod_protocol.md.
+cath2_2dkzA01

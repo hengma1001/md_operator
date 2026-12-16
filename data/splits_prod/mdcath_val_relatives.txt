@@ -1,0 +1,7 @@
+# mdcath validation systems that are relatives of a Lindorff-Larsen fast folder.
+# A SUBSET of mdcath_val.txt, not a separate split: listed again here so the training
+# loop can report their loss apart from the rest. Built by examples/build_prod_split.py.
+1balA00
+1em7A00
+2hbaA00
+3kz3A00

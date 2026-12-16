@@ -24,6 +24,8 @@ datasets:
     max_residues: 140
     train_list: data/splits_prod/mdcath_train.txt
     val_list: data/splits_prod/mdcath_val.txt
+    extra_val_lists:
+      relatives: data/splits_prod/mdcath_val_relatives.txt
 
   # ---- the longest sampling per protein at 300 K -------------------------
   - name: msr_cath2
@@ -35,6 +37,8 @@ datasets:
     max_residues: 140
     train_list: data/splits_prod/msr_cath2_train.txt
     val_list: data/splits_prod/msr_cath2_val.txt
+    extra_val_lists:
+      relatives: data/splits_prod/msr_cath2_val_relatives.txt
 
   # ---- the only sub-nanosecond lags, and a second force field ------------
   - name: atlas
@@ -46,6 +50,8 @@ datasets:
     max_residues: 140
     train_list: data/splits_prod/atlas_train.txt
     val_list: data/splits_prod/atlas_val.txt
+    extra_val_lists:
+      relatives: data/splits_prod/atlas_val_relatives.txt
 
   # ---- folding and unfolding transitions ---------------------------------
   # Weighted well above its size: 0.4M frames of the mixture's ~67M, but the
@@ -59,6 +65,8 @@ datasets:
     max_residues: 140
     train_list: data/splits_prod/megasim_wt_train.txt
     val_list: data/splits_prod/megasim_wt_val.txt
+    extra_val_lists:
+      relatives: data/splits_prod/megasim_wt_val_relatives.txt
 
   # ---- sequence diversity: 21k point mutants -----------------------------
   - name: megasim_mutants
@@ -70,6 +78,8 @@ datasets:
     max_residues: 140
     train_list: data/splits_prod/megasim_mutants_train.txt
     val_list: data/splits_prod/megasim_mutants_val.txt
+    extra_val_lists:
+      relatives: data/splits_prod/megasim_mutants_val_relatives.txt
 
   # ---- long 300 K sampling on 50 CATH domains ----------------------------
   - name: one_cath1
@@ -83,6 +93,8 @@ datasets:
     max_residues: 140
     train_list: data/splits_prod/one_cath1_train.txt
     val_list: data/splits_prod/one_cath1_val.txt
+    extra_val_lists:
+      relatives: data/splits_prod/one_cath1_val_relatives.txt
 
 model:
   target: displacement

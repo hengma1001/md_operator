@@ -1,0 +1,15 @@
+# megasim_wt validation systems that are relatives of a Lindorff-Larsen fast folder.
+# A SUBSET of megasim_wt_val.txt, not a separate split: listed again here so the training
+# loop can report their loss apart from the rest. Built by examples/build_prod_split.py.
+mswt_2HBB__dispU
+mswt_2HBB__ff14sbF
+mswt_2HBB_pross4__dispF
+mswt_2HBB_pross4__dispU
+mswt_2HBB_pross6__dispF
+mswt_2HBB_pross6__dispU
+mswt_2HBB_pross7__dispF
+mswt_2HBB_pross7__dispU
+mswt_2HBB_pross9__dispU
+mswt_2HBB_pross9__ff14sbF
+mswt_2WXC__dispU
+mswt_2WXC__ff14sbF

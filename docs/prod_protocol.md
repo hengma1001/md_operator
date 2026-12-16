@@ -99,19 +99,52 @@ Names are reconciled through a canonical id, so `cath2_1a6sA00`,
 `test_60` is excluded from training *and* from validation, since scoring it in
 the training loop would unseal it.
 
-| corpus | train | val | dropped from train as leaking |
-|---|---|---|---|
-| mdCATH | 4,832 | 496 | 10 (6 in MSR_cath2's val, 4 fast-folder relatives) |
-| MSR_cath2 | 989 | 49 | 1 (in ONE_cath1's heldout) |
-| ATLAS | 931 | 40 | 3 (villin ×2, ribosomal L9) |
-| megasim WT | 277 | 40 | 12 (NTL9, BBL) |
-| megasim mutants | 12,392 | 50 | 289 (NTL9, BBL) |
-| ONE_cath1 | 38 | 11 | 0 |
+A system this rule pulls out of a training list is **moved into that corpus's
+validation list**, not discarded. It is good MD data the model is now
+guaranteed never to have seen, which is what validation wants; and for the
+fast-folder relatives it is the only validation signal anywhere near the
+zero-shot targets. The sealed 60 are the one exception, for the reason above.
+
+| corpus | train | val | — held out | — moved out of train |
+|---|---|---|---|---|
+| mdCATH | 4,832 | 506 | 496 | 10 (6 in MSR_cath2's val, 4 fast-folder relatives) |
+| MSR_cath2 | 989 | 50 | 49 | 1 (in ONE_cath1's heldout) |
+| ATLAS | 931 | 43 | 40 | 3 (villin ×2, ribosomal L9) |
+| megasim WT | 277 | 52 | 40 | 12 (NTL9, BBL) |
+| megasim mutants | 12,392 | 339 | 50 | 289 (NTL9, BBL) |
+| ONE_cath1 | 38 | 11 | 11 | 0 |
 
 Verified independently of the script that built it: **0** canonical ids appear
-in any corpus's training list and any corpus's validation list, and 0 of the
-sealed 60 appear in either. (The table is before the 300-residue cap, which
-further removes 24 mdCATH validation domains at load; the model sees 472.)
+in any corpus's training list and any corpus's validation list, 0 of the sealed
+60 appear in either, and all 309 moved ids appear in a validation list and in
+no training list. (The table is before the 300-residue cap, which further
+removes 24 mdCATH validation domains at load; the model sees 472.)
+
+**The validation loss is not a corpus-wide number, and must not be read as
+one.** The 315 moved systems are not a random sample: 308 of them are
+fast-folder relatives, and 289 of those are megasim point mutants of two
+proteins. Under the mixture weights that makes **9.9% of validation draws a
+fast-folder relative**, and within megasim mutants 85% — that corpus's
+validation loss now measures NTL9 and BBL mutants, not mutant diversity. So:
+
+* so the training loop scores them **twice**: the pooled `loss` as before, and
+  `relatives/loss` over the 308 fast-folder relatives alone, every
+  `val_every`. If the two curves track each other the pooling is harmless; if
+  they separate, the pooled number is being dragged and only the first is
+  comparable to anything. (`extra_val_lists:` in the config, one list per
+  corpus, written by the same script; the names are a subset of `val_list`,
+  not a seventh dataset.)
+* each `*_val.txt` also keeps the moved systems in a separate labelled block,
+  and `report.json → corpora.<name>.moved_to_val` lists every one with its
+  reason, so the block can be dropped outright if that turns out to be better;
+* comparing this run's validation loss against the ATLAS or MSR_cath2 runs'
+  was already meaningless (different data, different conditioning), and this
+  makes it more so;
+* checkpoint selection should not be driven by the pooled number. Checkpoints
+  are written every 10k steps and all are kept, so nothing selects
+  automatically — but a human reading the curve to pick one would be choosing
+  partly on near-eval data, which is a weak form of leakage into the
+  zero-shot claim for NTL9, BBL and villin.
 
 ### Homologs of the evaluation systems
 
@@ -151,8 +184,11 @@ protein L9**, so the query is its N-terminal 39, which is NTL9.
 | α3D | 73 | 4% | 40% | 0 | 11.0% |
 | λ-repressor | 80 | 4% | 40% | **1** | 10.0% |
 
-1,764 distinct chains are excluded, **307 of which were in the training
-lists** — 1.6% of it. What was actually being trained on:
+1,764 distinct chains are excluded, **308 of which were in the training lists**
+— 1.6% of it. All 308 are now validation systems instead. (307 of them were
+found by widening the check to all twelve; the 308th is `1em7A00`, the GB1
+domain the NuG2 check caught one commit earlier.) What was actually being
+trained on:
 
 * **mdCATH `2hbaA00` and ATLAS `2hba_A` are ribosomal protein L9 itself**,
   100% to the NTL9 query, both in training. megasim adds 238 mutants of
@@ -309,7 +345,9 @@ On one idle H100 (93 GiB), production config, 2026-12-15:
 On the held-out systems of every corpus, and on the fast folders zero-shot:
 
 * val loss against train loss (the ATLAS definition: mean of 40 batch-loss
-  lines in the 2k steps before each check, against EMA val loss);
+  lines in the 2k steps before each check, against EMA val loss), and beside it
+  `relatives/loss` over the fast-folder relatives alone — the pooled number is
+  9.9% those, and they are mutants of two proteins (see Split);
 * per-residue CA RMSF Pearson r and scale against MD, with the MD
   self-agreement baseline, via `eval_atlas.py`;
 * **temperature response**: RMSF scale at 450 K divided by RMSF scale at 320 K

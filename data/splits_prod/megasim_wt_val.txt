@@ -1,4 +1,5 @@
 # megasim_wt production validation systems. Built by examples/build_prod_split.py.
+# 40 from this corpus's own held-out split.
 mswt_1GL5__dispU
 mswt_1GL5__ff14sbF
 mswt_1OPS_T53S__dispF
@@ -39,3 +40,21 @@ mswt_HHH_rd1_0142__dispF
 mswt_HHH_rd1_0142__dispU
 mswt_v2_2HDZ__dispU
 mswt_v2_2HDZ__ff14sbF
+#
+# 12 more below, moved here out of the TRAINING list. Each overlaps a protein
+# held out elsewhere -- a homolog of a Lindorff-Larsen fast folder, or a system in another
+# corpus's validation set. report.json -> corpora.megasim_wt.moved_to_val gives the reason
+# per name. They are NOT a random sample of this corpus and in megasim they dominate it,
+# so a val loss over this file is not a corpus-wide number: docs/prod_protocol.md.
+mswt_2HBB__dispU
+mswt_2HBB__ff14sbF
+mswt_2HBB_pross4__dispF
+mswt_2HBB_pross4__dispU
+mswt_2HBB_pross6__dispF
+mswt_2HBB_pross6__dispU
+mswt_2HBB_pross7__dispF
+mswt_2HBB_pross7__dispU
+mswt_2HBB_pross9__dispU
+mswt_2HBB_pross9__ff14sbF
+mswt_2WXC__dispU
+mswt_2WXC__ff14sbF

@@ -136,6 +136,24 @@ def test_validation_is_reproducible(config, source, tmp_path):
 
 
 @pytest.mark.unit
+def test_named_validation_sets_are_scored_and_logged_apart(config, source, tmp_path):
+    """The production mixture folds fast-folder relatives into the validation
+    list, where they are ~10% of the draws and are mutants of two proteins. The
+    pooled loss alone cannot be read, so they are also scored on their own."""
+    model = MDPropagator(config)
+    cfg = TrainConfig(steps=1, batch_size=2, val_batches=2, device="cpu", amp_dtype="none", out_dir=str(tmp_path))
+    ds = WindowDataset([source], lag_frames_max=20, seed=0, samples_per_epoch=16)
+    other = WindowDataset([source], lag_frames_max=5, seed=7, samples_per_epoch=16)
+    scores = Trainer(model, ds, cfg, val_dataset=ds, extra_val={"relatives": other}).validate()
+    assert "loss" in scores and "relatives/loss" in scores
+    # a different lag band and seed: the extra set is really its own pass, not
+    # the main one copied under a second name
+    assert scores["relatives/loss"] != scores["loss"]
+    # and it stays off unless asked for
+    assert not any("/" in k for k in Trainer(model, ds, cfg, val_dataset=ds).validate())
+
+
+@pytest.mark.unit
 def test_semigroup_penalty_is_finite_and_differentiable(source):
     cfg = MDOperatorConfig.small(learned_topology_conditioning=True)
     model = MDPropagator(cfg)

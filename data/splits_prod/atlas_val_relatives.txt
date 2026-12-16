@@ -1,0 +1,6 @@
+# atlas validation systems that are relatives of a Lindorff-Larsen fast folder.
+# A SUBSET of atlas_val.txt, not a separate split: listed again here so the training
+# loop can report their loss apart from the rest. Built by examples/build_prod_split.py.
+1yu5_X
+2hba_A
+2rjw_A
