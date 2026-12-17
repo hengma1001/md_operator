@@ -154,6 +154,38 @@ def test_named_validation_sets_are_scored_and_logged_apart(config, source, tmp_p
 
 
 @pytest.mark.unit
+def test_wandb_is_off_unless_a_project_is_named(config, source, tmp_path, monkeypatch):
+    """No project means wandb is never imported, let alone contacted."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_wandb(name, *a, **kw):
+        if name == "wandb":
+            raise AssertionError("wandb was imported with no wandb_project set")
+        return real_import(name, *a, **kw)
+
+    monkeypatch.setattr(builtins, "__import__", no_wandb)
+    cfg = TrainConfig(steps=1, batch_size=2, device="cpu", amp_dtype="none", out_dir=str(tmp_path))
+    trainer = Trainer(MDPropagator(config), WindowDataset([source], lag_frames_max=20), cfg)
+    assert trainer._wandb is None
+
+
+@pytest.mark.unit
+def test_a_failing_wandb_never_takes_the_training_run_down(config, source, tmp_path, monkeypatch):
+    """A 200k-step job must survive a logging outage, so init and log both swallow."""
+    wandb = pytest.importorskip("wandb")
+    monkeypatch.setattr(wandb, "init", lambda **kw: (_ for _ in ()).throw(RuntimeError("no network")))
+    cfg = TrainConfig(steps=2, batch_size=2, log_every=1, val_every=1000, ckpt_every=1000,
+                      device="cpu", amp_dtype="none", out_dir=str(tmp_path),
+                      wandb_project="md-operator-test", wandb_mode="offline")
+    ds = WindowDataset([source], lag_frames_max=20, seed=0, samples_per_epoch=8)
+    trainer = Trainer(MDPropagator(config), ds, cfg)
+    assert trainer._wandb is None
+    assert trainer.train()["steps"] == 2
+
+
+@pytest.mark.unit
 def test_semigroup_penalty_is_finite_and_differentiable(source):
     cfg = MDOperatorConfig.small(learned_topology_conditioning=True)
     model = MDPropagator(cfg)

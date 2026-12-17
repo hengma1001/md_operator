@@ -78,6 +78,25 @@ class TrainConfig:
     #: warm-start file was gone, nothing in the runs trained from it did.
     init_from: str | None = None
 
+    # ------------------------------------------------------------- wandb ----
+    #: Weights & Biases project. ``None`` disables it entirely -- nothing is
+    #: imported and no network call is made, which is what the tests run under.
+    #: Only rank 0 logs; the metrics it sends are already averaged over ranks.
+    wandb_project: str | None = None
+    wandb_entity: str | None = None
+    wandb_run_name: str | None = None
+    #: ``online``, ``offline``, ``disabled``, or ``None`` to let wandb read it
+    #: from the environment (``WANDB_MODE``), which is the default -- setting it
+    #: here would silently beat the env var, and `WANDB_MODE=offline` has to
+    #: mean offline. A run that cannot reach the server falls back to
+    #: ``offline`` with a warning rather than dying: a multi-day job must not be
+    #: lost to a logging outage, and an offline run can be pushed later with
+    #: ``wandb sync``.
+    wandb_mode: str | None = None
+    wandb_tags: tuple[str, ...] = ()
+    #: Free text on the run page -- what this run is for, in one line.
+    wandb_notes: str | None = None
+
 
 class EMA:
     """Exponential moving average of the parameters, kept on the model's device."""
@@ -129,6 +148,7 @@ class Trainer:
         config: TrainConfig | None = None,
         val_dataset: WindowDataset | None = None,
         extra_val: dict[str, WindowDataset] | None = None,
+        wandb_config: dict | None = None,
     ) -> None:
         self.cfg = config or TrainConfig()
         self.model = model.to(self.cfg.device)
@@ -176,6 +196,56 @@ class Trainer:
         self._scaler = torch.amp.GradScaler("cuda", enabled=self._amp_dtype() is torch.float16)
         self.step = 0
         self.history: list[dict] = []
+        self._wandb = self._init_wandb(model, wandb_config)
+
+    # ---------------------------------------------------------------- wandb --
+    def _init_wandb(self, model: MDPropagator, extra: dict | None):
+        """Start the run on rank 0, or return ``None`` if wandb is not configured.
+
+        Never fatal. A 200k-step job must not be lost because a logging server
+        is unreachable or a key has expired, so a failed ``online`` init retries
+        ``offline`` (the run is then on disk and ``wandb sync`` pushes it later)
+        and a failure after that gives up logging and trains on.
+        """
+        if not self.cfg.wandb_project or not parallel.is_main():
+            return None
+        try:
+            import wandb
+        except ImportError as exc:  # asked for explicitly, so say so rather than skipping
+            raise ImportError(
+                "wandb_project is set but wandb is not installed -- `uv pip install wandb`, "
+                "or clear wandb_project to train without it"
+            ) from exc
+
+        cfg = {"train": asdict(self.cfg), "model": asdict(model.config), "world_size": self.world,
+               "parameters": model.num_parameters(), **(extra or {})}
+        # `None` means "whatever WANDB_MODE says"; passing mode= would beat the
+        # env var, so it is only passed when the config actually set one.
+        modes = [self.cfg.wandb_mode] + (["offline"] if self.cfg.wandb_mode in (None, "online") else [])
+        for mode in modes:
+            try:
+                run = wandb.init(
+                    project=self.cfg.wandb_project, entity=self.cfg.wandb_entity,
+                    name=self.cfg.wandb_run_name, notes=self.cfg.wandb_notes,
+                    tags=list(self.cfg.wandb_tags) or None,
+                    dir=str(self.out_dir), config=cfg,
+                    **({} if mode is None else {"mode": mode}),
+                )
+                print(f"[wandb] {mode or 'from env'}: {getattr(run, 'url', None) or self.out_dir}", flush=True)
+                return run
+            except Exception as exc:  # noqa: BLE001 -- any failure here is non-fatal by design
+                print(f"[wandb] {mode or 'from env'} init failed ({type(exc).__name__}: {exc})", flush=True)
+        print("[wandb] logging disabled for this run; training continues", flush=True)
+        return None
+
+    def _wandb_log(self, row: dict, prefix: str) -> None:
+        """Send one row under ``<prefix>/``, never raising into the training loop."""
+        if self._wandb is None:
+            return
+        try:
+            self._wandb.log({f"{prefix}/{k}": v for k, v in row.items() if k != "step"}, step=self.step)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[wandb] log failed at step {self.step} ({type(exc).__name__}: {exc})", flush=True)
 
     # ------------------------------------------------------------- plumbing --
     def _loader(self, dataset: WindowDataset, shuffle: bool, distributed: bool = False) -> DataLoader:
@@ -313,6 +383,7 @@ class Trainer:
                     row = {k: v / self.cfg.log_every for k, v in running.items()}
                     row.update(step=self.step, elapsed_s=round(time.time() - started, 1))
                     self.history.append(row)
+                    self._wandb_log(row, "train")
                     print(
                         f"[{self.step:>7}] loss {row['loss']:.4f}  "
                         f"rmse {row.get('target_rmse_A', float('nan')):.3f} A  "
@@ -328,6 +399,9 @@ class Trainer:
                         val = self.validate()
                         print(f"[{self.step:>7}] val {val}", flush=True)
                         self.history.append({"step": self.step, **{f"val_{k}": v for k, v in val.items()}})
+                        # `relatives/loss` keeps its slash, so it lands under
+                        # val/relatives/ in wandb and plots next to val/loss.
+                        self._wandb_log(val, "val")
                     parallel.barrier()
 
                 if self.step % self.cfg.ckpt_every == 0 and parallel.is_main():
@@ -337,7 +411,14 @@ class Trainer:
             self.save(self.out_dir / "final.pt")
             (self.out_dir / "history.json").write_text(json.dumps(self.history, indent=2))
         parallel.barrier()
-        return {"steps": self.step, "elapsed_s": time.time() - started, "world_size": self.world}
+        summary = {"steps": self.step, "elapsed_s": time.time() - started, "world_size": self.world}
+        if self._wandb is not None:
+            try:
+                self._wandb.summary.update(summary)
+                self._wandb.finish()
+            except Exception as exc:  # noqa: BLE001 -- the run is already saved on disk
+                print(f"[wandb] finish failed ({type(exc).__name__}: {exc})", flush=True)
+        return summary
 
     def _assert_all_parameters_train(self) -> None:
         """Fail loudly at step 0 if any parameter is not in the autograd graph.

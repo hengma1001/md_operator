@@ -327,7 +327,16 @@ def cmd_train(args: argparse.Namespace) -> int:
     spec = _load_yaml(args.config)
     model_cfg = MDOperatorConfig.from_dict(spec.get("model", {}))
     loss_cfg = LossConfig(**spec.get("loss", {}))
-    train_cfg = TrainConfig(**{**spec.get("train", {}), "loss": loss_cfg})
+    # A top-level `wandb:` block is the readable spelling of the `wandb_*`
+    # fields on TrainConfig; `project:` there is `wandb_project:` under train:.
+    wandb_spec = {f"wandb_{k}": v for k, v in (spec.get("wandb") or {}).items()}
+    train_cfg = TrainConfig(**{**spec.get("train", {}), **wandb_spec, "loss": loss_cfg})
+    if args.wandb_project:
+        train_cfg.wandb_project = args.wandb_project
+    if args.wandb_name:
+        train_cfg.wandb_run_name = args.wandb_name
+    if args.no_wandb:
+        train_cfg.wandb_project = None
     if args.out_dir:
         train_cfg.out_dir = args.out_dir
     if args.seed is not None:
@@ -386,7 +395,21 @@ def cmd_train(args: argparse.Namespace) -> int:
     if parallel.world_size() > 1:
         print(f"[md-operator] data parallel over {parallel.world_size()} ranks, "
               f"{train_cfg.batch_size // parallel.world_size()} windows per rank per step")
-    summary = Trainer(model, dataset, train_cfg, val_dataset=val_dataset, extra_val=extra_val).train()
+    # What the trainer cannot see from its own config: which corpora are in the
+    # mixture, how big each split is, and what the realized shares came out at.
+    # Without it a wandb run page cannot say what the model was trained on.
+    wandb_config = {"config_file": str(args.config)}
+    if "datasets" in spec:
+        wandb_config["datasets"] = {
+            e["name"]: {"weight": e.get("weight", 1.0),
+                        "lag_frames": [e.get("lag_frames_min"), e.get("lag_frames_max")],
+                        "n_train": len(split[e["name"]]["train"]), "n_val": len(split[e["name"]]["val"]),
+                        "n_train_runs": split[e["name"]]["n_train_runs"]}
+            for e in spec["datasets"] if e["name"] in split
+        }
+        wandb_config["n_windows_per_epoch"] = len(dataset)
+    summary = Trainer(model, dataset, train_cfg, val_dataset=val_dataset, extra_val=extra_val,
+                      wandb_config=wandb_config).train()
     print(json.dumps(summary, indent=2))
     parallel.finish()
     return 0
@@ -489,6 +512,9 @@ def main(argv: list[str] | None = None) -> int:
     p_train.add_argument(
         "--steps", type=int, default=None, help="overrides train.steps; the cosine schedule stretches with it"
     )
+    p_train.add_argument("--wandb-project", default=None, help="overrides wandb.project; enables wandb if unset there")
+    p_train.add_argument("--wandb-name", default=None, help="overrides wandb.run_name")
+    p_train.add_argument("--no-wandb", action="store_true", help="train without wandb whatever the config says")
     p_train.set_defaults(func=cmd_train)
 
     p_roll = sub.add_parser("rollout", help="generate a trajectory from a checkpoint")

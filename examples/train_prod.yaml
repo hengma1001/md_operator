@@ -171,6 +171,27 @@ loss:
   bond_weight: 0.05
   semigroup_weight: 0.0
 
+# Rank 0 only; the metrics it sends are already averaged over ranks. A run that
+# cannot reach the server falls back to offline rather than dying -- 200k steps
+# is a multi-day job and must not be lost to a logging outage. `wandb sync
+# runs/prod/wandb/<run>` pushes an offline run afterwards.
+#
+# Two series to watch together, for the reason in docs/prod_protocol.md:
+# val/loss is the pooled validation loss and val/relatives/loss is the same
+# metric over the 308 fast-folder relatives alone. They are ~10% of the pooled
+# draws and are mutants of two proteins, so if these two separate, the pooled
+# number is being dragged and only the first is comparable to anything.
+wandb:
+  project: md-operator
+  run_name: prod-mixture-6corpora-temperature
+  notes: >-
+    Six corpora at once (mdCATH, MSR_cath2, ATLAS, megasim WT + mutants,
+    ONE_cath1), 19,208 systems / 60.2M frames, 295-450 K over four force
+    fields, with temperature as a model input for the first time. All twelve
+    Lindorff-Larsen fast folders held out of training. Not comparable to the
+    ATLAS or MSR_cath2 checkpoints: different data and different conditioning.
+  tags: [production, mixture, temperature-conditioning, flow_full]
+
 train:
   # 200k steps x 64 windows = 12.8M windows. Twice the ATLAS and MSR_cath2
   # runs, for ~17x their combined frames. Checkpoints every 10k so a shorter

@@ -40,6 +40,11 @@ traj = [
 cli = [
     "pyyaml>=6.0",
 ]
+# Training-run logging. Optional: TrainConfig.wandb_project unset means wandb
+# is never imported, which is how the tests and any offline run work.
+wandb = [
+    "wandb>=0.17",
+]
 # Real force-field energies and refinement of generated structures
 # (md_operator.forcefield). Imported lazily; nothing else needs it.
 forcefield = [
