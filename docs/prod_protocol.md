@@ -402,6 +402,17 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 `expandable_segments` is not optional here — see the fragmentation measurement
 above. `train_prod.yaml` needs four GPUs; its batch does not fit on one.
 
+Rank 0 logs to wandb (project `md-operator`, run
+`prod-mixture-6corpora-temperature`). `--no-wandb` turns it off;
+`WANDB_MODE=offline` keeps it on disk under `runs/prod/wandb/` for a later
+`wandb sync`. **Watch `val/loss` and `val/relatives/loss` together** — see
+Split for why the pooled number alone cannot be read.
+
+The GPUs on this machine are shared and the run needs four of them for roughly
+a day, so it is started by `runs/prod_launch/wait_and_launch.sh`, which polls
+until four GPUs have *no compute process on them* and only then launches.
+Memory is not the test: a card at 1.4 GB and 0% can still be another user's.
+
 200k steps × 64 windows = 12.8 M windows, about 0.2 passes over the mixture's
 start points. Checkpoints every 10k, so a shorter run can be scored if 200k
 proves unnecessary. The GPUs on this machine are shared; the run needs four of
