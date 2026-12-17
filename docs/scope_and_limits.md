@@ -2,16 +2,16 @@
 
 An honest assessment of what `md_operator` can and cannot be expected to do, so
 the claim boundary lives next to the code. Written against the measurements in
-[`training_scheme.md`](training_scheme.md) and the BBA run reported in the
-README.
+[`training_scheme.md`](training_scheme.md) and the BBA run reported in
+[`specialist_runs.md`](specialist_runs.md).
 
 **Short answer: the formulation can, a trained model gets partway there, and
 one gap is not a tuning problem.**
 
 *Revised 2026-09-21.* An earlier version of this document concluded that the
 model could not capture dynamics at all. Every run behind that conclusion was
-affected by an autocast bug that left 100% of the weights frozen (see the README
-section "A bug worth recording"). On a correctly trained run the picture is
+affected by an autocast bug that left 100% of the weights frozen (see
+[`training_scheme.md`](training_scheme.md) section 8). On a correctly trained run the picture is
 considerably better, and the remaining limits are narrower and sharper than what
 was claimed here before.
 
@@ -44,8 +44,8 @@ So the disagreement with reality is not in the formulation.
 
 ## 2. What a correctly trained model does
 
-On 222.9 us of BBA folding, scored on a held-out 22.3 us (the README has the
-full table):
+On 222.9 us of BBA folding, scored on a held-out 22.3 us
+([`specialist_runs.md`](specialist_runs.md) has the full table):
 
 | | model | MD |
 | --- | --- | --- |

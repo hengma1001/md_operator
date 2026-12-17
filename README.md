@@ -20,7 +20,11 @@ The backbone is reimplemented name-for-name from ESMFold2's diffusion module, so
 a pretrained checkpoint loads into it unchanged — all **345 tensors /
 131,501,446 parameters** — and the dynamics heads are learned as a
 zero-initialized departure from it. The slowest thing to learn in all-atom
-generative modelling is stereochemistry, and those weights already have it.
+generative modelling is stereochemistry, and those weights already have it. That
+contract is still pinned by `tests/test_weight_compat.py`, but every transferable
+run below trains **from scratch**: the warm-start checkpoint is no longer on this
+machine, and at ATLAS and mdCATH scale there is enough data to learn
+stereochemistry directly.
 
 ---
 
@@ -89,6 +93,10 @@ Confirm it took:
 `pyproject.toml` records the same pin under `[tool.uv]`, which covers
 `uv sync` / `uv lock`; `uv pip install` does not read it.
 
+Optional extras: `traj` (mdtraj, h5py), `cli` (YAML configs), `wandb` (training
+logs, never imported unless a project is named), `forcefield` (OpenMM, for
+energies and structure refinement).
+
 ## Quickstart
 
 ```bash
@@ -108,7 +116,7 @@ source = TrajectorySource(coords, system, frame_interval_ps=10.0, temperature_k=
 
 config = MDOperatorConfig(target="displacement", sigma_data=1.0, history_len=2)
 model = MDPropagator(config)
-load_pretrained_denoiser(model, "esmfold2_denoiser.pt")  # optional but recommended
+load_pretrained_denoiser(model, "esmfold2_denoiser.pt")  # optional; omit to train from scratch
 
 dataset = WindowDataset([source], history_len=2, lag_frames_min=1, lag_frames_max=100)
 Trainer(model, dataset, TrainConfig(steps=200_000, out_dir="runs/exp1")).train()
@@ -129,6 +137,8 @@ md-operator rollout runs/exp1/final.pt --topology protein.pdb \
     --steps 1000 --lag-ps 100 --replicas 8 --out traj.npy
 md-operator info runs/exp1/final.pt
 ```
+
+Multi-GPU training is DDP under `torchrun`; see [`docs/parallel.md`](docs/parallel.md).
 
 ## How it works
 
@@ -159,23 +169,122 @@ lab coordinates
  next lab-frame structure
 ```
 
-## Design notes
+## Where the project stands
 
-The training scheme and loss function are written up in full in
-[`docs/training_scheme.md`](docs/training_scheme.md) -- window construction, the
-flow/EDM equivalence, every term in the objective, and the one place the scheme
-is currently known to be wrong.
-[`docs/scope_and_limits.md`](docs/scope_and_limits.md) answers the prior
-question of what this approach can and cannot capture in principle, and which
-of its gaps are engineering rather than structural.
-[`docs/sampling_efficiency.md`](docs/sampling_efficiency.md) measures the thing
-an accelerator exists for -- independent configurations per unit compute --
-against real MD on the same GPU, and explains why the favourable ratio there
-should not be quoted on its own.
-[`docs/architecture.md`](docs/architecture.md) is the forward pass: the
-canonical-frame round trip, the atom/token/atom backbone, how the lag enters
-`s`, the EDM preconditioning, and which 0.2M of the 131.9M parameters carry the
-operator semantics.
+Every run is pre-registered: the design, endpoints and predictions are committed
+before the run, and the results section records which held and which missed. The
+tables below are a map — the error bars, the misses and the protocols are in the
+linked documents.
+
+**Specialist models**, one system each, scored on held-out time of that system,
+with 1 us rollouts against the DESRES trajectories:
+
+| | BBA (1FME) | Chignolin (CLN025) | NuG2 |
+| --- | --- | --- | --- |
+| folded fraction, model vs MD | 3.0% vs 3.8% | 92.6% vs 81.6% | 50.3% vs 47.1% |
+| mean CA-RMSD, model vs MD | 7.36 vs 7.17 A | 1.23 vs 1.73 A | 4.70 vs 4.73 A |
+| lag response | 79% | 65% | 67% |
+| slowest MSM relaxation, model / MD | 0.20 | 0.30 | 0.33 |
+
+The equilibrium RMSD distribution matches MD's on BBA and NuG2 at microsecond
+length — within 0.2-0.3 A at every quantile — and Chignolin's folding free
+energy comes out at -3.61 +- 0.66 kJ/mol against MD's -3.72 +- 0.76, the
+tightest thermodynamic check the project has. Chignolin's *rollouts* still
+over-fold (92.6% against 81.6%), by refolding too fast rather than by unfolding
+too rarely. What is wrong across the board is the **rate**: state-resolved swarm
+MSMs put the model's slowest relaxation 3-5x too fast on all three systems, with
+the barrier too low on one side of each.
+[`specialist_runs.md`](docs/specialist_runs.md) ·
+[`bba_1us.md`](docs/bba_1us.md) ·
+[`long_rollout_systems.md`](docs/long_rollout_systems.md) ·
+[`msm.md`](docs/msm.md)
+
+**Transferable models**, trained on ~1,000 proteins and scored on proteins the
+model has never seen:
+
+| | ATLAS (0.2-20 ns lags) | MSR_cath2 (10-250 ns lags) |
+| --- | --- | --- |
+| training set | 934 chains, 2,802 runs | 990 CATH domains, 38,968 runs |
+| held-out RMSF Pearson r | 0.91 | 0.90 |
+| the same, MD against itself | 0.90 | 0.93 |
+| RMSF amplitude vs MD | 1.22x | 1.19x |
+| lag response | 60% | 60% |
+| bond RMS (MD ~0.04 A) | 0.12 A | 0.17 A |
+| replicas drifting > 10 A | 5.6% | 0 / 450 |
+
+The flexibility *profile* on held-out proteins is about as good as a second
+independent MD run of the same length. The *amplitude* is not: both models add a
+floor of motion in rigid regions — on MSR_cath2 the ratio is 1.55x MD in the
+most rigid third of domains and 0.99x in the most flexible. About 0.05 of the
+ATLAS excess is a pooling artifact and the rest is per-step error compounding,
+so rolling out at a 5 ns lag instead of 1 ns brings it to 1.11x and cuts the
+drift from 5.8% of replicas to 1.4%. [`atlas_protocol.md`](docs/atlas_protocol.md) ·
+[`msr_cath2_protocol.md`](docs/msr_cath2_protocol.md)
+
+**Zero-shot on the fast folders.** All twelve of the Lindorff-Larsen set are
+held out of every training split, so neither transferable model has seen one.
+Run on them, both are **cold rather than broken**: chemistry and stability carry
+over (bond RMS matches the specialists', no rollout leaves the range MD covers),
+the RMSF profile carries over in shape (r 0.82-0.98), but the dynamics are too
+slow — the 10 ns RMSD autocorrelation sits about 0.25 above MD's, and basin
+crossings are 4-8x slower than the specialists'. The MSR_cath2 model reaches
+about half MD's RMSF amplitude; the ATLAS model reaches it on BBA (scale 1.01)
+and remembers just as much, so amplitude and timescale are separate defects.
+Chignolin, at 10 residues, is below both training size ranges and fails
+differently in each: MSR_cath2 loosens it off MD's landscape, ATLAS unfolds it.
+
+**Out of reach today.** Protein-protein association: the two-chain encoding
+collapses the complex into itself, a one-chain encoding holds its separation but
+erodes the interface (fnat falls from 0.87 to 0.35 over 200 ns where MD holds
+0.89), and 0 of 716 unbound starts associate where MD gets 7.
+[`barnase_barstar.md`](docs/barnase_barstar.md)
+
+**In flight.** The production run trains on all six corpora at once — 19,208
+systems, 171,507 runs, 60.2 M frames, ~110 ms of simulated time, four force
+fields — with **temperature as an input**, which is the one thing both cold
+models lacked. Prepared and smoke-tested; waiting on four free GPUs.
+[`prod_protocol.md`](docs/prod_protocol.md)
+
+## Limitations
+
+- **Raw samples are not force-field-valid** — ~1e5 kJ/mol above MD, 93% of it
+  steric clashes. Sampling-time guidance plus force-field refinement closes that
+  to ~190 kJ/mol, but both are post-hoc: the model itself still emits locally
+  strained structures, and `steric_clashes` rather than `bonded_geometry` is
+  what reveals it.
+- **The kinetics are too fast where they are resolved.** Barrier crossings run
+  3-5x faster than MD for the specialist models, and the equilibrium populations
+  that follow are off on some systems even where the RMSD distribution matches.
+  Nothing in the objective pins either one.
+- **The lag response is partial**: 60% on both transferable corpora, 79% on BBA.
+  The model knows that longer means further and tracks MD closely out to ~1 ns,
+  then under-responds by a widening margin.
+- **Transfer is cold.** On unseen proteins the amplitude of motion is roughly
+  half MD's (MSR_cath2) or right but too slow (ATLAS). Both models were trained
+  at a single temperature with no temperature input and on data containing no
+  folding transitions; the production run exists to test whether that explains it.
+- **Long rollouts compound their own error.** At 1 us (200 steps at 5 ns) this
+  is not visible: bond RMS stays flat, the mean RMSD over the first 50 ns
+  matches the rest, and 98% of frames fall inside MD's p1-p99 band. At 22.3 us
+  it is: of 8 chains run that far, 4 left the physical range and 2
+  disintegrated. There is no energy function pulling a generated frame back
+  onto the physical manifold. `rollout` reports bond drift and per-step
+  displacement so divergence is visible.
+- **Only positions are modelled.** Velocities, solvent and box are not, so the
+  process being emulated is the position marginal of the real dynamics — which
+  is non-Markovian, and is approximated here by conditioning on a short history.
+- **One chain at a time.** Multi-chain encoding collapses; complexes have to be
+  passed as a single chain, and association is not modelled at all.
+- **The reference-frame canonicalization assumes a well-defined shape.** For a
+  structure whose inertia tensor is degenerate the Kabsch rotation can flip. Not
+  a practical concern for proteins.
+- **The in-package topology encoder is a fallback, not a trunk.** It encodes
+  residue type, chain layout and sequence separation; it is not a pairformer
+  over an evolutionary profile. Every transferable run so far used this
+  fallback, because no ESMFold2 cache exists for those chains. Use the cache
+  when it exists.
+
+## Design notes
 
 **SE(3) equivariance by canonicalization, not by architecture.** The backbone is
 an ordinary coordinate transformer. Rather than rebuild it as an equivariant
@@ -198,23 +307,66 @@ the short-lag limit is a near-zero target and the generative problem sits at the
 scale of the motion rather than the scale of the molecule. `target="absolute"`
 is available for lags long enough that the target has decorrelated anyway.
 
-**Warm start, zero-initialized.** `state_linear` and the lag/temperature/flow-time
-embeddings are the only tensors a pretrained ESMFold2 checkpoint cannot supply,
-and they are all zero-initialized, so a warm-started model *starts* by
-reproducing the pretrained denoiser exactly and learns dynamics as a departure
-from it. They also get a 10x learning-rate multiplier, since the backbone is
-near a good solution while they start at zero.
-
-**The noise band follows the target.** `sigma_data` is ~1 Å for a displacement,
-not the 16 Å of a whole structure, and `sample_flow_time` shifts the log-normal
+**The noise band follows the target.** `sigma_data` is ~1 A for a displacement,
+not the 16 A of a whole structure, and `sample_flow_time` shifts the log-normal
 band by `ln sigma_data` accordingly. Dropping that shift trains at `1/sigma_data`
 of the intended noise level — a silent factor-of-16 bug in absolute mode.
+
+**Geometry penalties belong at sampling time, not in the loss.** `bond_weight`
+and `clash_weight` act on the `x0` prediction, which is a posterior *mean* and
+so is smooth, while the clashes live in the *sample*. Training drove the clash
+penalty down 11x and changed nothing that matters. The identical term applied as
+a gradient correction during the ODE ([`md_operator.guidance`](src/md_operator/guidance.py))
+cuts the energy of a generated frame 16-fold, costs nothing on any dynamics
+metric, and needs no retraining.
 
 **No per-step realignment in the sampler.** ESMFold2's sampler re-superposes the
 state on the running prediction at every ODE step because structure prediction
 generates a molecule with an arbitrary global pose. Here the pose is pinned by
 the conditioning frame, so realigning would inject exactly the noise the
 canonicalization removes.
+
+**Warm start, zero-initialized.** When a pretrained checkpoint is used,
+`state_linear` and the lag/temperature/flow-time embeddings are the only tensors
+it cannot supply, and they are all zero-initialized, so a warm-started model
+*starts* by reproducing the pretrained denoiser exactly and learns dynamics as a
+departure from it. They also get a 10x learning-rate multiplier, since the
+backbone is near a good solution while they start at zero.
+
+## Tests
+
+```bash
+pytest -m unit        # fast, offline, CPU (~55 s, 234 tests)
+pytest                # + the slow behavioural and full-size tests (~110 s, 265 tests)
+```
+
+The suite checks contracts rather than model quality: exact SE(3) equivariance,
+the pretrained-weight load, window geometry, the encode/decode round trip,
+padding invariance, sampler reproducibility, and that every trainable parameter
+receives a gradient. The one exception is `test_learned_dynamics.py`, which
+trains a small model on an Ornstein-Uhlenbeck process — whose transition density
+is known in closed form — and checks that the *sampled* step grows with lag the
+way the exact propagator does.
+
+The five weight-compatibility tests need a sibling `mol_ensemble_gen` checkout
+and skip cleanly without one.
+
+## Documentation
+
+| document | what is in it |
+| --- | --- |
+| [`architecture.md`](docs/architecture.md) | the forward pass: the canonical-frame round trip, the atom/token/atom backbone, how the lag enters `s`, the EDM preconditioning, and which 0.2M of the 131.9M parameters carry the operator semantics |
+| [`training_scheme.md`](docs/training_scheme.md) | window construction, the flow/EDM equivalence, every term in the objective, and (section 8) the autocast bug that silently froze 100% of the weights for four runs |
+| [`scope_and_limits.md`](docs/scope_and_limits.md) | what this approach can and cannot capture in principle, and which gaps are engineering rather than structural |
+| [`sampling_efficiency.md`](docs/sampling_efficiency.md) | independent configurations per unit compute against real MD on the same GPU, and why the favourable ratio should not be quoted on its own |
+| [`parallel.md`](docs/parallel.md) | DDP training, sharded inference, and the large-batch pilot that settled the batch/lr rule |
+| [`flow_ab_protocol.md`](docs/flow_ab_protocol.md) | flow-matching vs EDM weighting, A/B tested over three seeds |
+| [`specialist_runs.md`](docs/specialist_runs.md) | the BBA and Chignolin single-system runs, with the guidance and refinement results |
+| [`atlas_protocol.md`](docs/atlas_protocol.md) · [`msr_cath2_protocol.md`](docs/msr_cath2_protocol.md) | the two transferable runs, and zero-shot transfer to the fast folders |
+| [`msm.md`](docs/msm.md) | Markov state models of the fast folders: where the kinetics break |
+| [`bba_1us.md`](docs/bba_1us.md) · [`long_rollout_systems.md`](docs/long_rollout_systems.md) | microsecond rollouts against DESRES |
+| [`barnase_barstar.md`](docs/barnase_barstar.md) · [`atlas_fno.md`](docs/atlas_fno.md) | two negative results: protein association, and Fourier operator slots |
+| [`prod_protocol.md`](docs/prod_protocol.md) | the production mixture: six corpora, temperature as an input |
 
 ## Relationship to the neighbouring packages
 
@@ -226,264 +378,3 @@ the configurations are distributed. The two share the backbone, and
 `mol-ensemble-gen featurize-cache` already writes, so a cached domain needs no
 refeaturization. When no cache exists, `learned_topology_conditioning` builds
 weaker token conditioning from residue identity in-package.
-
-## Tests
-
-```bash
-pytest -m unit        # fast, offline, CPU (~11 s, 99 tests)
-pytest                # + the slow behavioural and full-size weight-compat tests (~70 s)
-```
-
-The suite checks contracts rather than model quality: exact SE(3) equivariance,
-the pretrained-weight load, window geometry, the encode/decode round trip,
-padding invariance, sampler reproducibility. The one exception is
-`test_learned_dynamics.py`, which trains a small model on an Ornstein-Uhlenbeck
-process — whose transition density is known in closed form — and checks that the
-*sampled* step grows with lag the way the exact propagator does.
-
-The weight-compatibility tests need a sibling `mol_ensemble_gen` checkout and
-skip cleanly without one.
-
-## A worked run: BBA (DESRES 1FME)
-
-`examples/train_bba_1fme.yaml` trains on 222.9 us of reversible BBA folding
-(1.114M frames at 200 ps, 251 heavy atoms), holding out the last 10% as a
-contiguous block of time. 20000 steps at batch 32 takes **38 minutes on one
-H100**. Prepare the data with `examples/prepare_folding_traj.py`, score with
-`examples/eval_bba.py`.
-
-Why this dataset: it removes two of the three structural limits in
-[`docs/scope_and_limits.md`](docs/scope_and_limits.md) -- one system, so no
-demand for cross-fold transferability, and enough sampling that the displacement
-curve actually saturates (2.80 A at 0.2 ns -> 7.58 A at 25 ns -> 9.53 A at
-2 us), where mdCATH was still climbing at its longest lag.
-
-Scored on the held-out 22.3 us, at lags from 0.2 to 125 ns:
-
-| metric | model | MD | note |
-| --- | --- | --- | --- |
-| lag response, 0.2 -> 125 ns | x2.49 [2.28, 2.71] | x2.91 [2.56, 3.30] | 78% of the required response, 95% CI 61-100% |
-| bond RMS | 0.131 A | 0.046 A | isotropic control: 6.60 A |
-| closest non-bonded pair | 1.29 A | 2.58 A | 48 starts; the fraction below 2.6 A saturates for both |
-| per-atom mobility, pearson | 0.963 [0.955, 0.969] | 1.0 | 48 starts, CI over atoms; still rising with sampling |
-| rollout bond RMS, 50 x 5 ns | 0.123 -> 0.128 A | 0.046 A | flat across the rollout |
-| rollout RMSD, 50 x 5 ns | 3.44 -> 7.54 A | 7.44 A | |
-| coverage inside MD's p1-p99 band | 94% [92, 95] | 100% | CA-RMSD to native, 50-step burn-in |
-
-The mobility figure is sample-size limited rather than converged -- it reads
-0.815 at 6 start points and 0.992 at 192 -- because both profiles it correlates
-are RMS estimates over those starts. Always quote it with its start count.
-
-The rollout is **stable** in the sense that matters for an autoregressive
-emulator: bond geometry does not degrade across 50 steps, and the trajectory
-lands within a few Angstrom of where MD lands over the same 250 ns.
-
-But **the structures are not physically valid**, and bond RMS is too narrow a
-metric to have shown it. Scored against an independent criterion the model
-never saw -- an amber14/OBC2 single-point energy with hydrogens rebuilt
-identically for both sets -- model frames sit at a median **+97,800 kJ/mol**
-against MD's **-5,600**. Decomposed by force term (medians, kJ/mol):
-
-| | nonbonded | bonds | angles | torsions |
-| --- | --- | --- | --- | --- |
-| MD | -4265 | 443 | 484 | 1336 |
-| model | 88967 | 6585 | 3252 | 1944 |
-| gap | **+93232** | +6143 | +2768 | +608 |
-
-**93% of the gap is steric clashes.** The closest non-bonded heavy-atom pair is
-1.40 A in a typical model frame against 2.63 A in MD -- shorter than a covalent
-bond, i.e. atoms sitting inside one another. Bond RMS cannot see this, because
-bonded *neighbours* are fine; it is the non-bonded pairs that collide. Use
-`steric_clashes` alongside `bonded_geometry`, never `bonded_geometry` alone.
-
-A `clash_weight` term aimed at this **did not work**, for a reason worth
-knowing: it acts on the `x0` prediction, which is a posterior *mean* and so is
-smooth, while the clashes live in the *sample*. Measured on a trained model, the
-penalty reads 0.0096 on the `x0` prediction at the training median noise level
-and 0.0332 on the ODE sample. Training drove it down 11x and changed nothing
-that matters. See `docs/training_scheme.md` section 8.
-
-### The same term as sampling-time guidance does work
-
-Applying that identical penalty as a gradient correction *during the ODE*
-([`md_operator.guidance`](src/md_operator/guidance.py)) fixes what training
-could not, without retraining anything:
-
-| | no guidance | **+ guidance** | MD |
-| --- | --- | --- | --- |
-| closest non-bonded pair | 1.26 A | **2.26 A** | 2.63 A |
-| amber14 energy, median | +97,813 | **+6,008** | -5,610 |
-| frames outside a possible energy range | 21/40 | **0/40** | 0/40 |
-| nonbonded term | +88,966 | **-1,950** | -4,288 |
-
-A 16x energy reduction, and no frame is physically impossible any more. It is
-also **free**: every dynamics metric is unchanged within noise -- lag response
-x1.774 to x1.777, mobility r 0.805 to 0.805, rollout RMSD 8.15 to 8.27 A,
-coverage 93.6% to 93.3%. (Those lag-response figures use the 8-start estimator
-that the absolute numbers above correct; the comparison here is paired over the
-same starts and seeds, so the difference is meaningful even though the level is
-not.)
-
-Turn it on with `--guidance-strength 0.05` in `examples/eval_bba.py`, or pass
-`guidance_spec=` to `propagate`/`rollout`.
-
-What remained after guidance was no longer sterics: bonds +6,123 and angles
-+2,696 against nonbonded +2,338. Those are stiff, local degrees of freedom, so
-rather than hand-build bond and angle terms
-[`md_operator.forcefield`](src/md_operator/forcefield.py) hands the job to the
-force field itself -- hydrogens rebuilt per structure, heavy atoms harmonically
-restrained to where the model put them, a short minimization:
-
-| frames | before | after | moved | unrecoverable |
-| --- | --- | --- | --- | --- |
-| MD | -5,674 | -6,834 | 0.20 A | 0/12 |
-| model, unguided | +16,111 | -6,633 | 0.40 A | **2/12** |
-| model, guided | +5,981 | **-6,648** | 0.43 A | **0/12** |
-
-Refined model structures land within ~190 kJ/mol of refined MD, having moved
-less than half an Angstrom, and every force term matches (bonds ~90, angles
-~180, torsions ~1,220). So the generated conformations are sound; what they
-carried was local strain, and it is removable.
-
-The control matters for reading this. Refinement is the workhorse -- it rescues
-unguided frames nearly as well. Guidance's contribution is **robustness**: one
-unguided frame in six is too broken for the minimizer to recover, against none
-when guided. Use both.
-
-Refinement costs seconds per frame, so it is a post-generation step
-(`refine_frames`), not something to run inside the sampling loop. It needs
-`pip install 'md-operator[forcefield]'`.
-
-This is guidance, not a Metropolis correction: it biases sampling toward low
-energy with no claim to target Boltzmann exactly. That remains out of reach for
-a flow-matching model, which has no tractable proposal density.
-
-Two things are still wrong, and they are different in kind.
-
-**The lag response is 79% of what it should be** (95% CI 65-94%). It does not
-saturate -- an earlier version of this section said it did, on an
-under-sampled measurement -- it under-responds by a widening margin:
-
-| lag | model | MD | model / MD |
-| --- | --- | --- | --- |
-| 0.2 ns | 2.81 A | 2.84 A | 0.99 |
-| 1 ns | 3.76 A | 3.81 A | 0.99 |
-| 5 ns | 5.06 A | 5.31 A | 0.95 |
-| 25 ns | 6.16 A | 7.18 A | 0.86 |
-| 125 ns | 7.21 A | 8.00 A | 0.90 |
-
-It has learned that longer means further, and tracks MD almost exactly to 1 ns;
-past that it moves too little, though it is still growing at the longest lag
-measured. 48 start points per lag, 16 samples each.
-
-**The sampled ensemble is not measurably off**, once the comparison is done
-with error bars. A rollout begun from an MD frame is not in the model's
-stationary distribution -- it collapses from 5.5 A to 3.8 A over ~10 steps, then
-relaxes back outward over hundreds -- so a burn-in is mandatory. Discarding 150
-steps and comparing each of 16 replicas against MD's own variation over
-matched 1.75 us blocks:
-
-| | folded fraction (CA-RMSD < 2.5 A) | range across samples |
-| --- | --- | --- |
-| model | 10.0% +- 2.4% (16 replicas) | 0.0-25.4% |
-| MD | 3.9% +- 2.5% (12 blocks) | 0.0-26.9% |
-
-A difference of +6.1% +- 3.5%, which is **1.8 sigma** -- not significant. BBA's
-folded population is simply very poorly determined on this timescale; MD itself
-ranges from 0% to 27% between blocks. Earlier claims here of "five-fold" and
-then "three-fold" over-folding were an artifact of averaging across the startup
-transient and of quoting a ratio with no error bar.
-
-The mean CA-RMSD does differ (5.95 A against 7.08 A) and is a better-determined
-statistic than a tail fraction, but it is not error-barred here and the chain
-was still drifting outward when the run ended.
-
-## Chignolin: where the ensemble can be checked
-
-BBA cannot settle whether the sampled ensemble is right -- its folding free
-energy carries +-2.29 kJ/mol over 223 us. Chignolin determines the same quantity
-to +-0.76 kJ/mol on a third of the trajectory, so `examples/train_cln025.yaml`
-is the run to judge thermodynamics by. 20k steps, 39 minutes on one H100.
-
-| | MD | emulator |
-| --- | --- | --- |
-| folding free energy | -3.72 +- 0.76 kJ/mol | -3.61 +- 0.66 kJ/mol |
-| P(folded) | 0.789 | 0.782 |
-| Rg / Q distributions | | 0.1x / 0.0x the MD-self noise floor |
-| per-atom mobility | | pearson 0.946 |
-| coverage inside MD's band | | 98% |
-
-**The folding free energy agrees to +0.11 +- 1.01 kJ/mol -- 0.1 sigma.** The
-same experiment would have caught BBA's apparent +3.1 kJ/mol at about 4 sigma,
-so this is a bound rather than an absence of evidence: the ensemble is correct
-to within roughly 1 kT.
-
-Two failures persist unchanged, and are worth noting precisely because the
-thermodynamics came out right:
-
-* **the lag response is still incomplete**: 65% of what the data shows, but with
-  a 95% CI of 39-107% it is not resolved on this system at all (model x1.60
-  [1.40, 1.82] against MD's x1.93 [1.62, 2.26]). Being right about the
-  equilibrium distribution says nothing about being right about the rate of
-  approach to it.
-* **structures still clash** -- closest non-bonded pair 1.76 A against MD's
-  2.62 -- so sampling-time guidance is still needed for physical validity.
-
-## A bug worth recording
-
-The four runs before this one -- two on mdCATH, two on BBA -- were **invalid**,
-and their published numbers have been removed rather than corrected, because
-nothing about them is salvageable.
-
-`OperatorFlowLoss` runs its self-conditioning pass under `no_grad` *inside* the
-trainer's autocast region. Autocast caches the low-precision copy it makes of
-each `nn.Linear` weight; that `no_grad` pass filled the cache with copies
-carrying no autograd history, the real forward reused them, and **100% of the
-weights (132.1M of 132.2M) never entered the autograd graph**. Only LayerNorm
-and adaLN scales trained, because autocast keeps those in fp32 and so never
-caches them.
-
-It hid for four runs because the loss fell convincingly each time -- renormalizing
-a warm-started network goes a long way -- and validation tracked training
-throughout. What exposed it was a batch-size dependence: the self-conditioning
-pass is skipped when no sample is drawn for it, with probability
-`(1 - p) ** batch_size`. At batch 8 that is 1 step in 256, so the mdCATH runs'
-heads crawled to partially-trained values; at batch 32 it never happens, so the
-BBA runs' heads sat at *exactly* zero. Exact zeros in a checkpoint mean "never
-updated", not "trained badly", and that is what gave it away.
-
-The fix is `cache_enabled=False` on the trainer's autocast. Two things now guard
-it: a unit test asserting no parameter has `grad is None`, and a runtime check
-in `Trainer` that fails at step 0 if any trainable parameter got no gradient.
-A loss curve cannot distinguish learning from renormalizing a frozen network,
-so it should never have been the only thing being watched.
-
-## Limitations
-
-- **Raw samples are not force-field-valid** -- ~1e5 kJ/mol above MD, 93% of it
-  steric clashes. Sampling-time guidance plus force-field refinement closes
-  that to ~190 kJ/mol, but both are post-hoc: the model itself still emits
-  locally strained structures, and `steric_clashes` rather than
-  `bonded_geometry` is what reveals it.
-- **Nothing pins the stationary distribution.** No discrepancy is *demonstrated*
-  at current sampling (1.8 sigma on the folded fraction), but nothing in the
-  objective guarantees one would not appear with better statistics. Check this with
-  `examples/eval_bba.py` before reading anything thermodynamic off a rollout.
-- **The lag response is partial** (79% on BBA, 95% CI 65-94%).
-- **Long rollouts compound their own error, and half of them fail.** Of 8
-  chains run to 22.3 us at a 5 ns lag, 4 left the physical range (CA-RMSD to
-  native above 20 A), the earliest at 9.4 us, and 2 disintegrated entirely
-  (mean RMSD 102 and 132 A). Shorter testing does not see this: the routine
-  50-step rollouts cover 250 ns. There is no energy function pulling a
-  generated frame back onto the physical manifold. `rollout` reports bond
-  drift and per-step displacement so divergence is visible; the bonded
-  auxiliary loss slows it but does not prevent it.
-- **Only positions are modelled.** Velocities, solvent and box are not, so the
-  process being emulated is the position marginal of the real dynamics — which
-  is non-Markovian, and is approximated here by conditioning on a short history.
-- **The reference-frame canonicalization assumes a well-defined shape.** For a
-  structure whose inertia tensor is degenerate the Kabsch rotation can flip.
-  Not a practical concern for proteins.
-- **The in-package topology encoder is a fallback, not a trunk.** It encodes
-  residue type, chain layout and sequence separation; it is not a pairformer
-  over an evolutionary profile. Use the ESMFold2 cache when it exists.

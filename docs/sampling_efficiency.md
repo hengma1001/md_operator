@@ -99,7 +99,7 @@ gives 579 ns.)
 
 Two things follow. The claim that the model has a flatter landscape that
 crosses barriers faster is **not supported** by this measurement -- whatever
-the compressed drift in the README reflects, it does not show up as faster
+the compressed drift in [`specialist_runs.md`](specialist_runs.md) reflects, it does not show up as faster
 decorrelation. And neither side's tau is solidly resolved: at 22.3 us, tau is
 3.6% of the MD series and 4.3% of the emulator's, both above the ~2% point
 where a windowed estimate stops being trustworthy. Treat the 0.84x as "no
